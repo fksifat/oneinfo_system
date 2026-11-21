@@ -40,7 +40,8 @@ export const NfcFailureCategorySchema = z.enum(nfcFailureCategories);
 export const HttpUrlSchema = z.url().max(500).refine((value) => /^https?:\/\//i.test(value), "Only HTTP and HTTPS URLs are allowed");
 
 export const CreateBatchSchema = z.object({
-  batchCode: z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  batchCode: z.string().trim().min(3, "Batch code must contain at least 3 characters").max(64, "Batch code must contain at most 64 characters")
+    .regex(/^[A-Za-z0-9 _-]+$/, "Batch code can contain letters, numbers, spaces, hyphens and underscores"),
   productVariantId: z.string().trim().min(1).max(100),
   quantity: z.number().int().min(1).max(1_000),
   links: z.array(HttpUrlSchema).min(1).max(1_000).optional(),
