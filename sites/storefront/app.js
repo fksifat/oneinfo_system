@@ -647,7 +647,7 @@ import "./invoice.css";
         </section>` : ""}
         ${detail ? `</div><div class="product-details-copy">` : ""}
         <div class="product-info"><div>${detail ? `<h1 id="product-title" tabindex="-1">${escapeHtml(p.name)}</h1>` : `<h3><a class="product-link" href="#product/${encodeURIComponent(p.slug)}?colour=${encodeURIComponent(v.id)}">${escapeHtml(p.name)}</a></h3>
-          <span class="product-card-type">${p.customizable ? "Custom card" : "Ready-made card"}</span>`}</div><div class="product-price">${!v.available ? `<span class="out-of-stock-tag">Out of stock</span>` : ""}<strong>${money.format(activePrice / 100)}</strong>${sale && v.available ? `<del aria-label="Regular price ${money.format(activeRegular / 100)}">${money.format(activeRegular / 100)}</del>` : ""}${detail && sale && v.available ? `<span class="purchase-saving">Save ${money.format((activeRegular - activePrice) / 100)}</span>` : ''}</div></div>
+          ${p.customizable ? '<span class="product-card-type">Custom card</span>' : ""}`}</div><div class="product-price">${!v.available ? `<span class="out-of-stock-tag">Out of stock</span>` : ""}<strong>${money.format(activePrice / 100)}</strong>${sale && v.available ? `<del aria-label="Regular price ${money.format(activeRegular / 100)}">${money.format(activeRegular / 100)}</del>` : ""}${detail && sale && v.available ? `<span class="purchase-saving">Save ${money.format((activeRegular - activePrice) / 100)}</span>` : ''}</div></div>
         ${!isCustomizable ? `
           <div class="product-colours ${!detail && p.variants.length === 1 ? 'is-single-colour' : ''}">
             <div class="colour-caption">
