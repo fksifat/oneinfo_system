@@ -3332,3 +3332,453 @@
 .cart-quantity-control button:hover:not(:disabled) { background: #f3f1eb; }
 .cart-quantity-control button:disabled { opacity: .35; cursor: default; }
 .cart-quantity-control output { min-width: 30px; text-align: center; font-size: .85rem; font-variant-numeric: tabular-nums; }
+
+/* Signature Custom Card Spotlight Section */
+.signature-spotlight {
+  position: relative;
+  overflow: clip;
+}
+.signature-spotlight-inner {
+  background: radial-gradient(120% 120% at 85% 20%, rgba(200, 161, 101, 0.14) 0%, transparent 60%),
+              radial-gradient(90% 90% at 15% 90%, rgba(200, 161, 101, 0.08) 0%, transparent 50%),
+              #0e1015;
+  color: #f7eed8;
+  border-radius: var(--radius, 28px);
+  border: 1px solid rgba(200, 161, 101, 0.24);
+  box-shadow: 0 28px 72px rgba(10, 11, 14, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  padding: clamp(32px, 5vw, 64px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: clamp(36px, 5vw, 68px);
+  align-items: center;
+}
+.spotlight-badge-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.spotlight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(200, 161, 101, 0.16);
+  color: #d8b26e;
+  border: 1px solid rgba(200, 161, 101, 0.32);
+  padding: 6px 14px;
+  border-radius: 100px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.spotlight-pill .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.spotlight-sub-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a8a49c;
+}
+.signature-spotlight h2 {
+  color: #ffffff;
+  font-size: clamp(2rem, 3.4vw, 2.9rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  margin-bottom: 16px;
+  text-wrap: balance;
+}
+.spotlight-lead {
+  color: #c4bfb5;
+  font-size: 1.05rem;
+  line-height: 1.7;
+  max-width: 540px;
+  margin-bottom: 28px;
+}
+.spotlight-features-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: 32px;
+}
+.spotlight-feature-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.spotlight-feature-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: rgba(200, 161, 101, 0.12);
+  border: 1px solid rgba(200, 161, 101, 0.22);
+  color: #d8b26e;
+}
+.spotlight-feature-icon .ui-icon {
+  width: 18px;
+  height: 18px;
+}
+.spotlight-feature-item strong {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+.spotlight-feature-item p {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #9d988d;
+  line-height: 1.5;
+}
+.spotlight-deal-banner {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(200, 161, 101, 0.18);
+  border-radius: 14px;
+  padding: 16px 20px;
+  margin-bottom: 28px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.spotlight-pricing {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.spotlight-price-label {
+  font-size: 0.75rem;
+  color: #a8a49c;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+.spotlight-price-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.spotlight-price-amount {
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: #d8b26e;
+}
+.spotlight-regular-price {
+  font-size: 0.95rem;
+  color: #7a766f;
+  text-decoration: line-through;
+}
+.spotlight-discount-badge {
+  background: rgba(220, 38, 38, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  font-size: 0.72rem;
+  font-weight: 750;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.spotlight-perks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: #c4bfb5;
+}
+.spotlight-perks span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.spotlight-perks .ui-icon {
+  width: 14px;
+  height: 14px;
+  color: #d8b26e;
+}
+.spotlight-cta-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+.button-gold {
+  background: #c8a165;
+  color: #0c0d0f;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(200, 161, 101, 0.25);
+}
+.button-gold:hover {
+  background: #d8b26e;
+  box-shadow: 0 8px 24px rgba(200, 161, 101, 0.4);
+  color: #0c0d0f;
+}
+.button-ghost {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.button-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+}
+.spotlight-cta-primary {
+  min-height: 52px;
+  padding: 13px 24px;
+  font-size: 0.9375rem;
+}
+.spotlight-cta-secondary {
+  min-height: 52px;
+  padding: 13px 20px;
+  font-size: 0.875rem;
+}
+
+/* Interactive Studio on Right */
+.signature-spotlight-interactive {
+  background: rgba(18, 20, 26, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(16px);
+}
+.spotlight-stage-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.spotlight-stage-title {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #a8a49c;
+}
+.spotlight-flip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e4dfd5;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-standard);
+}
+.spotlight-flip-toggle:hover {
+  background: rgba(200, 161, 101, 0.18);
+  border-color: rgba(200, 161, 101, 0.4);
+  color: #d8b26e;
+}
+.spotlight-flip-toggle .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.spotlight-card-viewport {
+  perspective: 1200px;
+  width: 100%;
+  max-width: 380px;
+  aspect-ratio: 86 / 55;
+  margin-inline: auto;
+  position: relative;
+}
+.spotlight-card-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
+  transform-style: preserve-3d;
+}
+.spotlight-card-flipper.is-flipped {
+  transform: rotateY(180deg);
+}
+.spotlight-card-face {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.spotlight-card-back {
+  transform: rotateY(180deg);
+}
+.spotlight-card-face .card-design-viewport {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+/* Name tester input */
+.spotlight-name-tester {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.spotlight-input-label {
+  font-size: 0.78rem;
+  color: #a8a49c;
+  font-weight: 600;
+}
+.spotlight-input-wrap {
+  display: flex;
+  gap: 8px;
+}
+.spotlight-text-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-standard);
+}
+.spotlight-text-input:focus {
+  border-color: #c8a165;
+  box-shadow: 0 0 0 2px rgba(200, 161, 101, 0.2);
+}
+.spotlight-input-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(200, 161, 101, 0.18);
+  color: #d8b26e;
+  border: 1px solid rgba(200, 161, 101, 0.32);
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all var(--dur-fast) var(--ease-standard);
+}
+.spotlight-input-btn:hover {
+  background: #c8a165;
+  color: #0c0d0f;
+}
+.spotlight-input-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* Presets Chips */
+.spotlight-palettes-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.spotlight-palettes-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  color: #a8a49c;
+}
+.spotlight-palettes-label strong {
+  color: #d8b26e;
+  font-weight: 650;
+}
+.spotlight-preset-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.spotlight-preset-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #c4bfb5;
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--dur-fast) var(--ease-standard);
+}
+.spotlight-preset-chip:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.spotlight-preset-chip.is-active {
+  background: rgba(200, 161, 101, 0.2);
+  border-color: #c8a165;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(200, 161, 101, 0.2);
+}
+.spotlight-chip-swatches {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+.spotlight-chip-base {
+  width: 50%;
+  height: 100%;
+}
+.spotlight-chip-accent {
+  width: 50%;
+  height: 100%;
+}
+
+@media (max-width: 900px) {
+  .signature-spotlight-inner {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+  }
+  .spotlight-card-viewport {
+    max-width: 340px;
+  }
+}
+@media (max-width: 600px) {
+  .signature-spotlight-inner {
+    padding: 24px 18px;
+    border-radius: 20px;
+  }
+  .signature-spotlight h2 {
+    font-size: 1.85rem;
+  }
+  .spotlight-deal-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .spotlight-cta-group {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .spotlight-cta-primary,
+  .spotlight-cta-secondary {
+    width: 100%;
+    justify-content: center;
+  }
+  .signature-spotlight-interactive {
+    padding: 18px 14px;
+  }
+}

@@ -1228,6 +1228,7 @@ import "./invoice.css";
       catalogReady = true;
       reconcileCart();
       if (changed) renderProducts();
+      updateSpotlightPricing();
       $(".checkout-trigger").disabled = cart.length === 0;
       return true;
     } catch {
@@ -3521,8 +3522,149 @@ import "./invoice.css";
     else if (!mobileMenu.hidden) { setMobileMenu(false); menuTrigger.focus(); }
   });
 
+  let updateSpotlightPricing = () => {};
+  function initializeSignatureSpotlight(root) {
+    if (!root) return;
+    const flipper = $("#spotlight-card-flipper", root);
+    const flipBtn = $("#spotlight-flip-btn", root);
+    const frontEl = $("#spotlight-face-front", root);
+    const backEl = $("#spotlight-face-back", root);
+    const nameInput = $("#spotlight-custom-name-input", root);
+    const applyBtn = $("#spotlight-apply-name-btn", root);
+    const presetNameEl = $("#spotlight-selected-preset-name", root);
+    const chipsContainer = $(".spotlight-preset-chips", root);
+    const priceAmountEl = $("#spotlight-price-amount", root);
+    const regularPriceEl = $("#spotlight-regular-price", root);
+    const discountBadgeEl = $("#spotlight-discount-badge", root);
+
+    let currentPresetId = "01";
+    let spotlightCustom = defaultCustomization(currentPresetId);
+    let stopObserver = null;
+
+    const spotlightPresets = [
+      { id: "01", name: "01 · Obsidian Facets", surface: "#0a0b0d", accent: "#d8b26e", label: "Black & Gold" },
+      { id: "02", name: "02 · Midnight Contour", surface: "#0a121e", accent: "#e2e8f0", label: "Navy & Silver" },
+      { id: "03", name: "03 · Forest Corner", surface: "#0d1f18", accent: "#c5a059", label: "Forest & Gold" },
+      { id: "04", name: "04 · Burgundy Inlay", surface: "#1f0a12", accent: "#e8a598", label: "Burgundy & Rose" },
+      { id: "09", name: "09 · Signature Classic", surface: "#0a0b0d", accent: "#d8b26e", label: "Classic Flagship" },
+    ];
+
+    if (chipsContainer) {
+      chipsContainer.innerHTML = spotlightPresets.map(preset => `
+        <button type="button" class="spotlight-preset-chip ${preset.id === currentPresetId ? 'is-active' : ''}" data-spotlight-preset="${preset.id}" role="radio" aria-checked="${preset.id === currentPresetId}" title="${escapeHtml(preset.name)}">
+          <span class="spotlight-chip-swatches">
+            <span class="spotlight-chip-base" style="background:${preset.surface};"></span>
+            <span class="spotlight-chip-accent" style="background:${preset.accent};"></span>
+          </span>
+          <span>${escapeHtml(preset.label)}</span>
+        </button>
+      `).join("");
+    }
+
+    function renderSpotlightCard() {
+      const designOptions = {
+        interactiveProductId: "",
+        selectedElementId: "",
+        logoUrl: "",
+        oneinfoLogoUrl: logoUrl,
+      };
+      if (frontEl) frontEl.innerHTML = renderCardDesign(spotlightCustom, { ...designOptions, face: "front" });
+      if (backEl) backEl.innerHTML = renderCardDesign(spotlightCustom, { ...designOptions, face: "back" });
+
+      stopObserver?.();
+      stopObserver = observeCardDesigns(root);
+    }
+
+    function syncToProductDraft() {
+      const signatureProduct = products.find(p => p.slug === "oneinfo-signature" || p.customizable);
+      if (signatureProduct) {
+        const draft = productCustomizations.get(signatureProduct.id) ?? defaultCustomization(currentPresetId);
+        draft.presetId = spotlightCustom.presetId;
+        draft.layout = spotlightCustom.layout;
+        draft.surfaceMotif = spotlightCustom.surfaceMotif;
+        draft.surfaceColor = spotlightCustom.surfaceColor;
+        draft.accentColor = spotlightCustom.accentColor;
+        if (spotlightCustom.name) draft.name = spotlightCustom.name;
+        productCustomizations.set(signatureProduct.id, draft);
+      }
+    }
+
+    updateSpotlightPricing = () => {
+      const sigProduct = products.find(p => p.slug === "oneinfo-signature" || p.customizable);
+      if (!sigProduct) return;
+      const v = sigProduct.variants.find(item => item.available) ?? sigProduct.variants[0];
+      if (!v) return;
+      const custom = productCustomizations.get(sigProduct.id) ?? spotlightCustom;
+      const hasLogo = custom.hasOneinfoLogo !== false && custom.brandingMode !== "without-logo";
+      const activePrice = variantPriceForBranding(v, hasLogo);
+      const activeRegular = variantRegularPriceForBranding(v, hasLogo);
+      if (priceAmountEl) priceAmountEl.textContent = money.format(activePrice / 100);
+      if (regularPriceEl) regularPriceEl.textContent = money.format(activeRegular / 100);
+      if (discountBadgeEl && activeRegular > activePrice) {
+        const percent = Math.floor((activeRegular - activePrice) * 100 / activeRegular);
+        discountBadgeEl.textContent = percent > 0 ? `${percent}% OFF` : "ON SALE";
+      }
+    };
+
+    renderSpotlightCard();
+
+    flipBtn?.addEventListener("click", () => {
+      if (!flipper) return;
+      const isFlipped = flipper.classList.toggle("is-flipped");
+      flipBtn.setAttribute("aria-pressed", String(isFlipped));
+      const label = $(".flip-label-text", flipBtn);
+      if (label) label.textContent = isFlipped ? "Show Front" : "Turn card";
+    });
+
+    chipsContainer?.addEventListener("click", event => {
+      const chip = event.target.closest(".spotlight-preset-chip");
+      if (!chip) return;
+      const presetId = chip.dataset.spotlightPreset;
+      const preset = PREMIUM_PRESETS.find(p => p.id === presetId);
+      if (!preset) return;
+
+      currentPresetId = preset.id;
+      spotlightCustom = {
+        ...spotlightCustom,
+        presetId: preset.id,
+        layout: preset.layout,
+        surfaceMotif: preset.motif,
+        surfaceColor: preset.surfaceColor,
+        accentColor: preset.accentColor,
+        position: preset.layout,
+      };
+
+      if (presetNameEl) presetNameEl.textContent = preset.name;
+      chipsContainer.querySelectorAll(".spotlight-preset-chip").forEach(c => {
+        const active = c.dataset.spotlightPreset === presetId;
+        c.classList.toggle("is-active", active);
+        c.setAttribute("aria-checked", String(active));
+      });
+
+      renderSpotlightCard();
+      syncToProductDraft();
+    });
+
+    const handleNameInput = () => {
+      if (!nameInput) return;
+      const val = nameInput.value.trim();
+      spotlightCustom.name = val;
+      renderSpotlightCard();
+      syncToProductDraft();
+    };
+
+    nameInput?.addEventListener("input", handleNameInput);
+    applyBtn?.addEventListener("click", handleNameInput);
+
+    const ctaBtn = $("#spotlight-design-cta", root);
+    ctaBtn?.addEventListener("click", () => {
+      syncToProductDraft();
+    });
+  }
+
   $("#year").textContent = String(new Date().getFullYear());
   $(".checkout-trigger").disabled = true;
+  initializeSignatureSpotlight(document.querySelector("#signature-custom"));
   initializeStorefrontPixel(() => renderRoute());
   renderRoute();
   void loadProducts();
