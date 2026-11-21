@@ -209,6 +209,7 @@ import "./invoice.css";
             <div class="cart-item-info">
               <strong>${escapeHtml(item.name)}</strong>
               <span>${escapeHtml(item.variantName)}</span>
+              ${!item.customization && !item.designFile ? "<span>Ready-made card · No custom printing</span>" : ""}
               ${item.designFile ? `<span class="cart-custom-badge design-file-name">Design file · ${escapeHtml(item.designFile.name)}</span>` : ""}
               ${item.customization ? `<span class="cart-custom-badge">Custom: <strong>${escapeHtml(item.customization.name)}</strong>${item.customization.title ? ` · ${escapeHtml(item.customization.title)}` : ""}${item.customization.extraLines && item.customization.extraLines.length ? ` · ${item.customization.extraLines.map(l => escapeHtml(l)).join(" · ")}` : ""}${item.customization.textSize && item.customization.textSize !== 14 ? ` (${item.customization.textSize}pt)` : ""}${item.customization.logoUrl ? ` · <span class="cart-custom-logo-tag">Logo attached</span>` : ""}<small style="display:block; opacity:0.85; margin-top:2px; font-weight:500;">${escapeHtml(String(item.customization.layout || item.customization.position || "left").replace("-", " "))} · ${escapeHtml(item.customization.surfaceMotif || "facets")} · ${escapeHtml(item.customization.font || "sans")}${item.customization.companyName ? ` · ${escapeHtml(item.customization.companyName)}` : ""}<span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${escapeHtml(item.customization.surfaceColor || '#0a0b0d')}; vertical-align:middle; margin:0 2px 0 4px; border:1px solid #777;"></span><span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${escapeHtml(item.customization.accentColor || '#d8b26e')}; vertical-align:middle; border:1px solid #777;"></span></small></span>` : ""}
               ${!removable ? `<span>Qty ${item.quantity}</span>` : ""}
@@ -261,6 +262,7 @@ import "./invoice.css";
   }
 
   let selectedCategory = "all";
+  const getSignatureProduct = () => products.find(p => p.slug === orderDesignProductSlug && p.customizable && p.variants.length);
 
   function productCategory(p) {
     if (typeof p.category === "string" && p.category.trim()) return p.category.trim();
@@ -268,39 +270,32 @@ import "./invoice.css";
     return "Cards";
   }
 
-  function renderCategoryFilters() {
+  function renderCategoryFilters(collection) {
     const container = $(".product-category-filters");
-    if (!container) return;
-    if (!products.length) {
-      container.hidden = true;
-      return;
-    }
     const categoryMap = new Map();
-    for (const p of products) {
+    for (const p of collection) {
       const cat = productCategory(p);
       categoryMap.set(cat, (categoryMap.get(cat) || 0) + 1);
     }
     const categories = Array.from(categoryMap.keys());
+    if (selectedCategory !== "all" && !categories.includes(selectedCategory)) {
+      selectedCategory = "all";
+    }
     if (categories.length <= 1) {
       container.hidden = true;
       return;
     }
     container.hidden = false;
 
-    if (selectedCategory !== "all" && !categories.includes(selectedCategory)) {
-      selectedCategory = "all";
-    }
-
     const items = [
-      { id: "all", label: "All cards", count: products.length },
+      { id: "all", label: "All finishes", count: collection.length },
       ...categories.map(cat => ({ id: cat, label: cat, count: categoryMap.get(cat) })),
     ];
 
     container.innerHTML = items.map(item => `
       <button type="button"
         class="category-pill ${item.id === selectedCategory ? "is-active" : ""}"
-        role="tab"
-        aria-selected="${item.id === selectedCategory ? "true" : "false"}"
+        aria-pressed="${item.id === selectedCategory}"
         data-category="${escapeHtml(item.id)}">
         <span class="category-pill-label">${escapeHtml(item.label)}</span>
         <span class="category-pill-count">${item.count}</span>
@@ -314,11 +309,18 @@ import "./invoice.css";
     const focusedVariant = focused?.dataset.variant;
     const focusedLink = focused?.classList.contains("product-link");
 
-    renderCategoryFilters();
+    const signature = getSignatureProduct();
+    const collection = products.filter(product => product !== signature);
+    $("#hero-custom-cards").hidden = !signature;
+    $("#hero-how-it-works").hidden = Boolean(signature);
+    $("#signature-custom").hidden = !signature;
+    $("#card-finishes").hidden = Boolean(signature && !collection.length);
+    $(".collection-categories").hidden = !signature || !collection.length;
+    renderCategoryFilters(collection);
 
     const filtered = selectedCategory === "all"
-      ? products
-      : products.filter(p => productCategory(p) === selectedCategory);
+      ? collection
+      : collection.filter(p => productCategory(p) === selectedCategory);
 
     $(".product-grid").innerHTML = filtered.map(p => productMarkup(p)).join("");
     renderRoute();
@@ -644,7 +646,8 @@ import "./invoice.css";
           ${models.length > 1 ? `<div class="gallery-model-actions" role="group" aria-label="3D views">${models.map(entry => `<button class="gallery-model-button" type="button" data-media="${entry.index}" data-media-variant="${escapeHtml(entry.variant.id)}" aria-pressed="${entry === model}">${escapeHtml(entry.media.label || entry.variant.name)}</button>`).join("")}</div>` : ""}
         </section>` : ""}
         ${detail ? `</div><div class="product-details-copy">` : ""}
-        <div class="product-info"><div>${!detail && p.subtitle ? `<p>${escapeHtml(p.subtitle)}</p>` : ""}${detail ? `<h1 id="product-title" tabindex="-1">${escapeHtml(p.name)}</h1>` : `<h3><a class="product-link" href="#product/${encodeURIComponent(p.slug)}?colour=${encodeURIComponent(v.id)}">${escapeHtml(p.name)}</a></h3>`}</div><div class="product-price">${!v.available ? `<span class="out-of-stock-tag">Out of stock</span>` : ""}<strong>${money.format(activePrice / 100)}</strong>${sale && v.available ? `<del aria-label="Regular price ${money.format(activeRegular / 100)}">${money.format(activeRegular / 100)}</del>` : ""}${detail && sale && v.available ? `<span class="purchase-saving">Save ${money.format((activeRegular - activePrice) / 100)}</span>` : ''}</div></div>
+        <div class="product-info"><div>${detail ? `<h1 id="product-title" tabindex="-1">${escapeHtml(p.name)}</h1>` : `<h3><a class="product-link" href="#product/${encodeURIComponent(p.slug)}?colour=${encodeURIComponent(v.id)}">${escapeHtml(p.name)}</a></h3>
+          <span class="product-card-type">${p.customizable ? "Custom card" : "Ready-made card"}</span>`}</div><div class="product-price">${!v.available ? `<span class="out-of-stock-tag">Out of stock</span>` : ""}<strong>${money.format(activePrice / 100)}</strong>${sale && v.available ? `<del aria-label="Regular price ${money.format(activeRegular / 100)}">${money.format(activeRegular / 100)}</del>` : ""}${detail && sale && v.available ? `<span class="purchase-saving">Save ${money.format((activeRegular - activePrice) / 100)}</span>` : ''}</div></div>
         ${!isCustomizable ? `
           <div class="product-colours ${!detail && p.variants.length === 1 ? 'is-single-colour' : ''}">
             <div class="colour-caption">
@@ -968,7 +971,11 @@ import "./invoice.css";
           </div>
           ` : ""}
         </section>` : ""}
-        ${detail ? `<div class="purchase-actions">${!v.available ? `<div class="product-stock-notice is-out-of-stock" role="alert"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#alert-circle"></use></svg><div><strong>Out of stock</strong><p>This colour finish is currently sold out and cannot be ordered.</p></div></div>` : ''}<div class="purchase-quantity-row"><span id="purchase-quantity-label">Quantity</span><div class="quantity-control" role="group" aria-labelledby="purchase-quantity-label"><button type="button" data-quantity-step="-1" aria-label="Decrease quantity" ${quantity <= 1 ? 'disabled' : ''}>${icon("minus")}</button><output class="purchase-quantity" aria-live="polite">${quantity}</output><button type="button" data-quantity-step="1" aria-label="Increase quantity" ${quantity >= quantityLimit ? 'disabled' : ''}>${icon("plus")}</button></div></div>${v.available && (v.orderQuantityLimit !== undefined || !quantityLimit) ? `<p class="purchase-stock-limit" role="status">${quantityHint}</p>` : ""}<div class="purchase-total"><span>Total</span><strong>${money.format(activePrice * quantity / 100)}</strong></div><button class="button add-to-cart ${!v.available ? 'is-out-of-stock' : ''}" type="button" ${!catalogReady || !quantityLimit || addingToCart || design?.uploading || !design?.file && (custom.logoUploading || custom.logoUploadError) ? "disabled" : ""}>${addingToCart ? 'Adding…' : !v.available ? 'Out of stock' : quantityLimit ? 'Add to cart' : 'Limit reached'}</button></div>
+        ${detail ? `<div class="purchase-actions">${!v.available ? `<div class="product-stock-notice is-out-of-stock" role="alert"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#alert-circle"></use></svg><div><strong>Out of stock</strong><p>This colour finish is currently sold out and cannot be ordered.</p></div></div>` : ''}<div class="purchase-quantity-row"><span id="purchase-quantity-label">Quantity</span><div class="quantity-control" role="group" aria-labelledby="purchase-quantity-label"><button type="button" data-quantity-step="-1" aria-label="Decrease quantity" ${quantity <= 1 ? 'disabled' : ''}>${icon("minus")}</button><output class="purchase-quantity" aria-live="polite">${quantity}</output><button type="button" data-quantity-step="1" aria-label="Increase quantity" ${quantity >= quantityLimit ? 'disabled' : ''}>${icon("plus")}</button></div></div>${v.available && (v.orderQuantityLimit !== undefined || !quantityLimit) ? `<p class="purchase-stock-limit" role="status">${quantityHint}</p>` : ""}<div class="purchase-total"><span>Total</span><strong>${money.format(activePrice * quantity / 100)}</strong></div>
+          ${!p.customizable ? `<p class="purchase-card-type" id="purchase-card-type"><strong>Ready-made card.</strong> No custom name or logo is printed.
+            ${getSignatureProduct() ? `<a href="#product/${orderDesignProductSlug}">Design a custom Signature card</a>` : ""}
+          </p>` : ""}
+          <button class="button add-to-cart ${!v.available ? 'is-out-of-stock' : ''}" type="button" ${!p.customizable ? 'aria-describedby="purchase-card-type"' : ""} ${!catalogReady || !quantityLimit || addingToCart || design?.uploading || !design?.file && (custom.logoUploading || custom.logoUploadError) ? "disabled" : ""}>${addingToCart ? 'Adding…' : !v.available ? 'Out of stock' : quantityLimit ? 'Add to cart' : 'Limit reached'}</button></div>
         <div class="purchase-information">${p.description || p.features.length ? `<details class="purchase-disclosure" data-disclosure="product"><summary>Product details<span aria-hidden="true">${icon("plus")}</span></summary><div>${p.description ? `<p>${escapeHtml(p.description)}</p>` : ''}${p.features.length ? `<ul>${p.features.map(f => `<li>${escapeHtml(f)}</li>`).join("")}</ul>` : ''}</div></details>` : ''}${!p.warrantyIsDemo && p.warranty?.trim() ? `<details class="purchase-disclosure" data-disclosure="warranty"><summary>Warranty<span aria-hidden="true">${icon("plus")}</span></summary><div><p>${escapeHtml(p.warranty)}</p></div></details>` : ''}<details class="purchase-disclosure" data-disclosure="ordering"><summary>Ordering & delivery<span aria-hidden="true">${icon("plus")}</span></summary><div><p>See your delivery charge and payment options at checkout.</p></div></details><a class="purchase-team-link" href="#teams"><span>Ordering for a team?<small>Explore team options</small></span><span aria-hidden="true">${icon("arrow-up-right")}</span></a></div></div>` : ""}</article>`;
   }
 
@@ -2123,6 +2130,7 @@ import "./invoice.css";
     if (!cat || cat === selectedCategory) return;
     selectedCategory = cat;
     renderProducts();
+    $(".category-pill.is-active")?.focus({ preventScroll: true });
   });
   $("#product-detail").addEventListener("click", event => void handleProductClick(event));
   $("#product-detail").addEventListener("input", event => {
@@ -3532,6 +3540,7 @@ import "./invoice.css";
     const swatchesContainer = $(".signature-stage-swatches", root);
     const priceAmountEl = $("#spotlight-price-amount", root);
     const regularPriceEl = $("#spotlight-regular-price", root);
+    const stockEl = $("#spotlight-stock", root);
 
     let currentPresetId = "01";
     let spotlightCustom = defaultCustomization(currentPresetId);
@@ -3566,7 +3575,7 @@ import "./invoice.css";
     }
 
     function syncToProductDraft() {
-      const signatureProduct = products.find(p => p.slug === "oneinfo-signature" || p.customizable);
+      const signatureProduct = getSignatureProduct();
       if (signatureProduct) {
         const draft = productCustomizations.get(signatureProduct.id) ?? defaultCustomization(currentPresetId);
         draft.presetId = spotlightCustom.presetId;
@@ -3579,7 +3588,7 @@ import "./invoice.css";
     }
 
     updateSpotlightPricing = () => {
-      const sigProduct = products.find(p => p.slug === "oneinfo-signature" || p.customizable);
+      const sigProduct = getSignatureProduct();
       if (!sigProduct) return;
       const v = sigProduct.variants.find(item => item.available) ?? sigProduct.variants[0];
       if (!v) return;
@@ -3588,7 +3597,11 @@ import "./invoice.css";
       const activePrice = variantPriceForBranding(v, hasLogo);
       const activeRegular = variantRegularPriceForBranding(v, hasLogo);
       if (priceAmountEl) priceAmountEl.textContent = money.format(activePrice / 100);
-      if (regularPriceEl) regularPriceEl.textContent = money.format(activeRegular / 100);
+      if (regularPriceEl) {
+        regularPriceEl.textContent = money.format(activeRegular / 100);
+        regularPriceEl.hidden = !v.available || activePrice >= activeRegular;
+      }
+      stockEl.hidden = v.available;
     };
 
     renderSpotlightCard();
