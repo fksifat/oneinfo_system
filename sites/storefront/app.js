@@ -3529,35 +3529,25 @@ import "./invoice.css";
     const flipBtn = $("#spotlight-flip-btn", root);
     const frontEl = $("#spotlight-face-front", root);
     const backEl = $("#spotlight-face-back", root);
-    const nameInput = $("#spotlight-custom-name-input", root);
-    const applyBtn = $("#spotlight-apply-name-btn", root);
-    const presetNameEl = $("#spotlight-selected-preset-name", root);
-    const chipsContainer = $(".spotlight-preset-chips", root);
+    const swatchesContainer = $(".signature-stage-swatches", root);
     const priceAmountEl = $("#spotlight-price-amount", root);
     const regularPriceEl = $("#spotlight-regular-price", root);
-    const discountBadgeEl = $("#spotlight-discount-badge", root);
 
     let currentPresetId = "01";
     let spotlightCustom = defaultCustomization(currentPresetId);
     let stopObserver = null;
 
     const spotlightPresets = [
-      { id: "01", name: "01 · Obsidian Facets", surface: "#0a0b0d", accent: "#d8b26e", label: "Black & Gold" },
-      { id: "02", name: "02 · Midnight Contour", surface: "#0a121e", accent: "#e2e8f0", label: "Navy & Silver" },
-      { id: "03", name: "03 · Forest Corner", surface: "#0d1f18", accent: "#c5a059", label: "Forest & Gold" },
-      { id: "04", name: "04 · Burgundy Inlay", surface: "#1f0a12", accent: "#e8a598", label: "Burgundy & Rose" },
-      { id: "09", name: "09 · Signature Classic", surface: "#0a0b0d", accent: "#d8b26e", label: "Classic Flagship" },
+      { id: "01", name: "Obsidian Black", surface: "#0a0b0d" },
+      { id: "02", name: "Midnight Navy", surface: "#0a121e" },
+      { id: "03", name: "Forest Green", surface: "#0d1f18" },
+      { id: "04", name: "Imperial Burgundy", surface: "#1f0a12" },
+      { id: "09", name: "Signature Classic", surface: "#0a0b0d" },
     ];
 
-    if (chipsContainer) {
-      chipsContainer.innerHTML = spotlightPresets.map(preset => `
-        <button type="button" class="spotlight-preset-chip ${preset.id === currentPresetId ? 'is-active' : ''}" data-spotlight-preset="${preset.id}" role="radio" aria-checked="${preset.id === currentPresetId}" title="${escapeHtml(preset.name)}">
-          <span class="spotlight-chip-swatches">
-            <span class="spotlight-chip-base" style="background:${preset.surface};"></span>
-            <span class="spotlight-chip-accent" style="background:${preset.accent};"></span>
-          </span>
-          <span>${escapeHtml(preset.label)}</span>
-        </button>
+    if (swatchesContainer) {
+      swatchesContainer.innerHTML = spotlightPresets.map(preset => `
+        <button type="button" class="signature-stage-swatch ${preset.id === currentPresetId ? 'is-active' : ''}" data-spotlight-preset="${preset.id}" style="--swatch-color:${preset.surface};" title="${escapeHtml(preset.name)}" aria-label="${escapeHtml(preset.name)}" role="radio" aria-checked="${preset.id === currentPresetId}"></button>
       `).join("");
     }
 
@@ -3584,7 +3574,6 @@ import "./invoice.css";
         draft.surfaceMotif = spotlightCustom.surfaceMotif;
         draft.surfaceColor = spotlightCustom.surfaceColor;
         draft.accentColor = spotlightCustom.accentColor;
-        if (spotlightCustom.name) draft.name = spotlightCustom.name;
         productCustomizations.set(signatureProduct.id, draft);
       }
     }
@@ -3600,10 +3589,6 @@ import "./invoice.css";
       const activeRegular = variantRegularPriceForBranding(v, hasLogo);
       if (priceAmountEl) priceAmountEl.textContent = money.format(activePrice / 100);
       if (regularPriceEl) regularPriceEl.textContent = money.format(activeRegular / 100);
-      if (discountBadgeEl && activeRegular > activePrice) {
-        const percent = Math.floor((activeRegular - activePrice) * 100 / activeRegular);
-        discountBadgeEl.textContent = percent > 0 ? `${percent}% OFF` : "ON SALE";
-      }
     };
 
     renderSpotlightCard();
@@ -3616,10 +3601,10 @@ import "./invoice.css";
       if (label) label.textContent = isFlipped ? "Show Front" : "Turn card";
     });
 
-    chipsContainer?.addEventListener("click", event => {
-      const chip = event.target.closest(".spotlight-preset-chip");
-      if (!chip) return;
-      const presetId = chip.dataset.spotlightPreset;
+    swatchesContainer?.addEventListener("click", event => {
+      const swatch = event.target.closest(".signature-stage-swatch");
+      if (!swatch) return;
+      const presetId = swatch.dataset.spotlightPreset;
       const preset = PREMIUM_PRESETS.find(p => p.id === presetId);
       if (!preset) return;
 
@@ -3634,27 +3619,15 @@ import "./invoice.css";
         position: preset.layout,
       };
 
-      if (presetNameEl) presetNameEl.textContent = preset.name;
-      chipsContainer.querySelectorAll(".spotlight-preset-chip").forEach(c => {
-        const active = c.dataset.spotlightPreset === presetId;
-        c.classList.toggle("is-active", active);
-        c.setAttribute("aria-checked", String(active));
+      swatchesContainer.querySelectorAll(".signature-stage-swatch").forEach(s => {
+        const active = s.dataset.spotlightPreset === presetId;
+        s.classList.toggle("is-active", active);
+        s.setAttribute("aria-checked", String(active));
       });
 
       renderSpotlightCard();
       syncToProductDraft();
     });
-
-    const handleNameInput = () => {
-      if (!nameInput) return;
-      const val = nameInput.value.trim();
-      spotlightCustom.name = val;
-      renderSpotlightCard();
-      syncToProductDraft();
-    };
-
-    nameInput?.addEventListener("input", handleNameInput);
-    applyBtn?.addEventListener("click", handleNameInput);
 
     const ctaBtn = $("#spotlight-design-cta", root);
     ctaBtn?.addEventListener("click", () => {
