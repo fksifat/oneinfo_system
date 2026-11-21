@@ -146,6 +146,15 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     }
   });
 
+  it("creates a named ten-card batch containing a space", async () => {
+    const batchCode = "BATCH-20261122-Oneinfo Signature";
+    const created = await request("/api/v1/production/batches", { batchCode, productVariantId: "ONEINFO-NFC-CARD", quantity: 10 });
+    expect(created.batchCode).toBe(batchCode);
+    const loaded = await request(`/api/v1/production/batches/${created.id}?preview=svg`);
+    expect(loaded.cards).toHaveLength(10);
+    expect(loaded.cards.every((card: any) => card.jobs.length === 3)).toBe(true);
+  });
+
   it("creates the maximum batch with unique cards, all jobs and complete creation history", async () => {
     const created = await batch(1000, false);
     const rows = await client.db.select().from(schema.cards).where(eq(schema.cards.batchId, created.id));
