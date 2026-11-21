@@ -101,6 +101,29 @@
 .collection-heading h2 { margin: 0; }
 .collection-heading > p { max-width: 440px; margin: 0 auto; font-size: .9375rem; line-height: 1.6; text-align: center; }
 
+.collection-categories {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.collection-categories a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font-size: .875rem;
+  font-weight: 600;
+}
+.collection-categories a:hover { border-color: var(--accent); }
+.collection-categories .collection-signature-link { background: var(--ink); color: white; }
+.collection-finishes, #signature-custom { scroll-margin-top: 100px; }
+
 .product-category-filters {
   display: flex;
   align-items: center;
@@ -179,6 +202,9 @@
 }
 .products { font-family: inherit; }
 .product-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); justify-content: center; gap: 24px; max-width: 1040px; margin-inline: auto; }
+@media (min-width: 1120px) {
+  .product-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+}
 @media (max-width: 900px) {
   .product-grid { grid-template-columns: repeat(2, minmax(0, 320px)); max-width: 690px; }
 }
@@ -189,6 +215,7 @@
 .product-grid .product-art .catalog-image { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: cover; border-radius: 0; box-shadow: none; transform: none; margin: 0; }
 .product-grid .product-info { padding: 16px 18px 0; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .product-grid .product-info h3 { font-size: 1.05rem; letter-spacing: -.02em; font-weight: 600; margin: 0; }
+.product-grid .product-card-type { display: block; margin-top: 5px; color: var(--muted); font-size: .75rem; }
 .product-grid .product-price { padding-top: 0; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .product-grid .product-price strong { font-size: 1rem; font-weight: 600; }
 .product-grid .product-colours { margin: 12px 16px 0; }
@@ -355,9 +382,6 @@
   color: #dc2626;
   font-weight: 700;
 }
-.collection-note { text-align: center; margin: 22px 0 0; font-size: .8125rem; }
-.collection-note > span { display: inline-flex; align-items: center; color: var(--accent); margin-right: 6px; }
-.collection-note .ui-icon { width: 15px; height: 15px; }
 .nfc-deck { background: #f5f1e8; display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 42px; align-items: center; overflow: clip; }
 .deck-copy > p:not(.section-label) { max-width: 410px; font-size: 1rem; line-height: 1.75; }
 .deck-modes { display: inline-flex; gap: 4px; padding: 5px; margin: 14px 0 24px; border: 1px solid rgba(18, 19, 22, 0.12); border-radius: 12px; background: rgba(18, 19, 22, 0.04); }
@@ -716,6 +740,8 @@
 .product-page { --paper: #f9f8f5; }
 .product-detail { font-family: inherit; --purchase-accent: var(--accent); }
 .product-details-copy .add-to-cart { background: var(--accent); border-radius: 9px; transition: transform var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard); }
+.purchase-card-type { margin: 0 0 12px; padding: 12px; border-radius: 8px; background: var(--mint); color: var(--ink); font-size: .875rem; }
+.purchase-card-type a { display: block; width: fit-content; margin-top: 4px; font-weight: 600; text-decoration: underline; text-underline-offset: .18em; }
 .product-details-copy .add-to-cart:hover:not(:disabled) { background: var(--accent-hover); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(18, 19, 22, 0.12); }
 .product-details-copy .add-to-cart:active:not(:disabled) { transform: translateY(0) scale(0.985); }
 .product-details-copy .add-to-cart:disabled,
@@ -855,7 +881,6 @@
   .product-grid .product-price { justify-content: flex-end; margin-top: 0; }
   .product-grid .product-price strong { font-size: 1rem; }
   .product-grid .product-colours { margin-top: 10px; margin-inline: 14px; }
-  .collection-note { font-size: .8125rem; line-height: 1.7; }
   .nfc-deck { grid-template-columns: minmax(0, 1fr); gap: 25px; }
   .deck-panels { min-height: 123px; }
   .deck-stage { min-height: 470px; margin-top: 10px; }
@@ -3334,14 +3359,11 @@
 .cart-quantity-control output { min-width: 30px; text-align: center; font-size: .85rem; font-variant-numeric: tabular-nums; }
 
 /* Signature Custom Card Feature Section */
-.signature-spotlight {
-  padding-top: 0;
-}
+.collection-finishes:not([hidden]) + .signature-spotlight { margin-top: clamp(36px, 5vw, 64px); }
 .signature-spotlight-card {
   background: #ffffff;
   border: 1px solid var(--line);
-  border-radius: var(--radius, 28px);
-  box-shadow: 0 4px 20px rgba(18, 19, 22, 0.04);
+  border-radius: 18px;
   max-width: 1040px;
   margin-inline: auto;
   padding: clamp(28px, 4.5vw, 48px);
@@ -3350,10 +3372,7 @@
   gap: clamp(32px, 5vw, 56px);
   align-items: center;
 }
-.signature-spotlight-copy .section-label {
-  margin-bottom: 10px;
-}
-.signature-spotlight-copy h2 {
+.products .signature-spotlight-copy h2 {
   font-size: clamp(1.75rem, 2.9vw, 2.35rem);
   line-height: 1.2;
   font-weight: 600;
@@ -3368,45 +3387,6 @@
   color: var(--muted);
   margin-bottom: 22px;
   max-width: 480px;
-}
-.signature-spotlight-points {
-  list-style: none;
-  margin: 0 0 28px;
-  padding: 0;
-}
-.signature-spotlight-points li {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  border-top: 1px solid var(--line);
-  padding: 12px 0;
-}
-.signature-spotlight-points li > span {
-  color: var(--accent);
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  background: #f4efe5;
-  border-radius: 7px;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.signature-spotlight-points .ui-icon {
-  width: 15px;
-  height: 15px;
-}
-.signature-spotlight-points strong {
-  display: block;
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--ink);
-}
-.signature-spotlight-points p {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--muted);
-  margin: 2px 0 0;
 }
 .signature-spotlight-cta-row {
   display: flex;
@@ -3434,12 +3414,7 @@
   font-size: 0.75rem;
 }
 
-/* Stage on right */
 .signature-spotlight-stage {
-  background: #f7f5f0;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: clamp(24px, 3.5vw, 36px) 20px 22px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3558,7 +3533,6 @@
 @media (max-width: 600px) {
   .signature-spotlight-card {
     padding: 24px 18px;
-    border-radius: 18px;
   }
   .signature-spotlight-cta-row {
     flex-direction: column;

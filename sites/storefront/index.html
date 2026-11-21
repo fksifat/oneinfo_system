@@ -291,7 +291,8 @@
           <p class="intro-description">A considered card. A complete professional profile. Share your details and your work with a simple tap or scan, and give every new connection a reason to remember you.</p>
           <div class="intro-actions">
             <a class="button button-primary" href="#products">Explore collection <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#arrow-up-right"></use></svg></span></a>
-            <a class="button button-secondary" href="#nfc-deck"><span class="play-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#play"></use></svg></span> How it works</a>
+            <a class="button button-secondary" href="#signature-custom" id="hero-custom-cards" hidden>Custom cards</a>
+            <a class="button button-secondary" href="#nfc-deck" id="hero-how-it-works"><span class="play-icon" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#play"></use></svg></span> How it works</a>
           </div>
           <div class="intro-assurance"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>No app needed</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>Instant tap or scan</span><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>Update your details anytime</span></div>
         </div>
@@ -381,80 +382,59 @@
 
       <section class="products section-pad" id="products" aria-labelledby="collection-title">
         <div class="collection-heading">
-          <div><p class="section-label">Card collection</p><h2 id="collection-title">Choose your card</h2></div>
-          <p>Compare finishes and prices. Every card includes an editable digital profile.</p>
+          <h2 id="collection-title">Choose your card</h2>
+          <p>Every card includes an editable digital profile.</p>
         </div>
-        <div class="product-category-filters" role="tablist" aria-label="Filter cards by category" hidden></div>
-        <p id="catalog-status" role="status">Loading cards…</p>
-        <button id="catalog-retry" type="button" class="button" hidden>Retry loading cards</button>
-        <div class="product-grid" aria-label="Available products"></div>
-        <p class="collection-note"><span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="/assets/icons.svg#check"></use></svg></span> Your card and professional profile, always connected.</p>
-      </section>
+        <nav class="collection-categories" aria-label="Card collections" hidden>
+          <a href="#card-finishes">Card finishes</a>
+          <a class="collection-signature-link" href="#signature-custom">Custom cards</a>
+        </nav>
+        <section class="collection-finishes" id="card-finishes" aria-label="Card finishes">
+          <div class="product-category-filters" role="group" aria-label="Filter cards by category" hidden></div>
+          <p id="catalog-status" role="status">Loading cards…</p>
+          <button id="catalog-retry" type="button" class="button" hidden>Retry loading cards</button>
+          <div class="product-grid" aria-label="Available products"></div>
+        </section>
 
-      <!-- Signature Custom Card Feature Section -->
-      <section class="signature-spotlight section-pad" id="signature-custom" aria-labelledby="signature-custom-title">
-        <div class="signature-spotlight-card">
-          <div class="signature-spotlight-copy">
-            <p class="section-label">Oneinfo Signature</p>
-            <h2 id="signature-custom-title">Create your own custom card</h2>
-            <p class="signature-spotlight-desc">Design a smart card as unique as your ambition. Personalize with your company or personal logo, your name, and designation &mdash; equipped with smart NFC and an editable digital profile.</p>
+        <section class="signature-spotlight" id="signature-custom" aria-labelledby="signature-custom-title" hidden>
+          <div class="signature-spotlight-card">
+            <div class="signature-spotlight-copy">
+              <h2 id="signature-custom-title">Oneinfo Signature</h2>
+              <p class="signature-spotlight-desc">Your custom card, printed with your name, job title and logo.</p>
 
-            <ul class="signature-spotlight-points">
-              <li>
-                <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="/assets/icons.svg#check"></use></svg></span>
-                <div>
-                  <strong>Your logo &amp; brand crest</strong>
-                  <p>Crisp vector placement on the card front.</p>
+              <div class="signature-spotlight-cta-row">
+                <div class="signature-spotlight-price-tag">
+                  <span>From <strong id="spotlight-price-amount"></strong> <del id="spotlight-regular-price" hidden></del></span>
+                  <small class="out-of-stock-tag" id="spotlight-stock" hidden>Out of stock</small>
                 </div>
-              </li>
-              <li>
-                <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="/assets/icons.svg#check"></use></svg></span>
-                <div>
-                  <strong>Custom name &amp; typography</strong>
-                  <p>Laser-etched designation and luxury metallic foil accents.</p>
-                </div>
-              </li>
-              <li>
-                <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="/assets/icons.svg#check"></use></svg></span>
-                <div>
-                  <strong>Tap to connect &amp; dynamic QR</strong>
-                  <p>Share your digital profile in one second. No app needed.</p>
-                </div>
-              </li>
-            </ul>
+                <a class="button button-primary" href="#product/oneinfo-signature" id="spotlight-design-cta">
+                  <span>Start customizing</span>
+                  <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="/assets/icons.svg#arrow-up-right"></use></svg></span>
+                </a>
+              </div>
+            </div>
 
-            <div class="signature-spotlight-cta-row">
-              <a class="button button-primary" href="#product/oneinfo-signature" id="spotlight-design-cta">
-                <span>Start customizing</span>
-                <span aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="/assets/icons.svg#arrow-up-right"></use></svg></span>
-              </a>
-              <div class="signature-spotlight-price-tag">
-                <span>From <strong id="spotlight-price-amount">৳799</strong> <del id="spotlight-regular-price">৳1,488</del></span>
-                <small>Editable profile included</small>
+            <div class="signature-spotlight-stage">
+              <div class="signature-stage-card-wrap">
+                <div class="spotlight-card-viewport" id="spotlight-card-viewport">
+                  <div class="spotlight-card-flipper" id="spotlight-card-flipper">
+                    <div class="spotlight-card-face spotlight-card-front" id="spotlight-face-front"></div>
+                    <div class="spotlight-card-face spotlight-card-back" id="spotlight-face-back"></div>
+                  </div>
+                </div>
+                <button type="button" class="signature-turn-btn" id="spotlight-flip-btn" aria-pressed="false" aria-label="Turn card to show back">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg>
+                  <span class="flip-label-text">Turn card</span>
+                </button>
+              </div>
+
+              <div class="signature-stage-options">
+                <span class="stage-finish-label">Finishes:</span>
+                <div class="signature-stage-swatches" role="radiogroup" aria-label="Signature card finishes"></div>
               </div>
             </div>
           </div>
-
-          <div class="signature-spotlight-stage">
-            <div class="signature-stage-card-wrap">
-              <div class="spotlight-card-viewport" id="spotlight-card-viewport">
-                <div class="spotlight-card-flipper" id="spotlight-card-flipper">
-                  <div class="spotlight-card-face spotlight-card-front" id="spotlight-face-front"></div>
-                  <div class="spotlight-card-face spotlight-card-back" id="spotlight-face-back"></div>
-                </div>
-              </div>
-              <button type="button" class="signature-turn-btn" id="spotlight-flip-btn" aria-pressed="false" aria-label="Turn card to show back">
-                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg>
-                <span class="flip-label-text">Turn card</span>
-              </button>
-            </div>
-
-            <div class="signature-stage-options">
-              <span class="stage-finish-label">Finishes:</span>
-              <div class="signature-stage-swatches" role="radiogroup" aria-label="Signature card finishes"></div>
-            </div>
-          </div>
-        </div>
+        </section>
       </section>
 
       <section class="card-showcase section-pad" aria-labelledby="showcase-title">
