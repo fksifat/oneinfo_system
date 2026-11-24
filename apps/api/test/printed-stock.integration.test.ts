@@ -815,6 +815,27 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
 
   });
 
+  it("hides only cancelled order drafts from the client profile list", async () => {
+    const cancelled = await request("/api/v1/orders", orderPayload(2));
+    const open = await request("/api/v1/orders", orderPayload());
+    const cancelledSlots = (await secretCodes(cancelled.id)).items;
+    const openSlot = (await secretCodes(open.id)).items[0];
+    const manual = await request("/api/v1/profiles", { displayName: "Test buyer", publicSlug: "manual-buyer" });
+    const published = await request("/api/v1/profiles", { displayName: "Test buyer", publicSlug: "published-buyer", published: true });
+    const allProfiles = () => request("/api/v1/profiles?query=Test%20buyer");
+    const profileIds = (result: { items: { id: string }[] }) => result.items.map(profile => profile.id);
+    const cancelledIds = cancelledSlots.map((slot: { profileId: string }) => slot.profileId);
+
+    expect(cancelledIds).toHaveLength(2);
+    expect(profileIds(await allProfiles())).toEqual(expect.arrayContaining(cancelledIds));
+    const receipt = await request(`/api/v1/orders/admin/${cancelled.id}/cancel`, { reason: "Customer cancelled order" });
+    expect(receipt.status).toBe("CANCELLED");
+    expect(profileIds(await allProfiles()).sort()).toEqual([openSlot.profileId, manual.id, published.id].sort());
+    expect(profileIds(await request("/api/v1/profiles?visibility=draft")).sort()).toEqual([openSlot.profileId, manual.id].sort());
+    const archivedDraft = await request(`/api/v1/profiles/${cancelledIds[0]}`);
+    expect(profileIds(await request(`/api/v1/profiles?query=${archivedDraft.publicSlug}`))).toEqual([]);
+  });
+
   it("rejects cancelled codes, temporary-profile publication, reserved stock and competing code redemptions", async () => {
     const first = await readyForClaim(), second = await readyForClaim();
     const placed = await request("/api/v1/orders", orderPayload());
