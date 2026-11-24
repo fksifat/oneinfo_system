@@ -6,15 +6,16 @@ import { AdminTrackingHub } from "./AdminTrackingHub.js";
 import { Products } from "./Products.js";
 import { Reviews } from "./Reviews.js";
 import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api } from "./api.js";
+import { CoverPhotoEditor } from "./CoverPhotoEditor.js";
 import { ProfilePhoto } from "./ProfilePhoto.js";
-import { ProfileView, ProfileSkeleton } from "./ProfileView.js";
+import { ProfileView, ProfileSkeleton, WhatsAppIcon, type PublicProfileData } from "./ProfileView.js";
 import { CardPassport } from "./CardPassport.js";
-import { CardPortal } from "./CardPortal.js";
+import { CardPortal, PROFILE_THEMES } from "./CardPortal.js";
 import { TeamAdmin, TeamPortal } from "./TeamPortal.js";
 import { ActivationCode } from "./ActivationCode.js";
-import { CreateProfileSchema, UpdateProfileSchema, type ProfileTheme } from "@oneinfo/contracts";
+import { CreateAdminProfileSchema, HttpUrlSchema, PROFILE_ABOUT_HEADING_MAX_LENGTH, PROFILE_ABOUT_MAX_SECTIONS, PROFILE_BIO_MAX_LENGTH, UpdateAdminProfileSchema, type ProfileTheme } from "@oneinfo/contracts";
 
 type View = "orders" | "custom-orders" | "tracking" | "products" | "reviews" | "overview" | "profiles" | "cards" | "assigned" | "batches" | "stations" | "audit" | "production" | "companies";
 const nav: { id: View; label: string; icon: string }[] = [
@@ -63,13 +64,8 @@ interface Profile {
   avatarUrl: string;
   theme: ProfileTheme;
   published: boolean;
-  modeContent?: {
-    EVENT?: { title: string; description: string };
-    PORTFOLIO?: { title: string; description: string };
-    websiteLabel?: string;
-    whatsapp?: string;
-    whatsappSameAsPhone?: boolean;
-  };
+  profileMode?: NonNullable<PublicProfileData["profile"]["profileMode"]>;
+  modeContent?: PublicProfileData["profile"]["modeContent"];
   links?: ProfileLink[];
   cards?: Card[];
 }
@@ -109,13 +105,8 @@ interface ProfileDraft {
   avatarUrl: string;
   theme: ProfileTheme;
   published: boolean;
-  modeContent?: {
-    EVENT?: { title: string; description: string };
-    PORTFOLIO?: { title: string; description: string };
-    websiteLabel?: string;
-    whatsapp?: string;
-    whatsappSameAsPhone?: boolean;
-  };
+  profileMode?: NonNullable<PublicProfileData["profile"]["profileMode"]>;
+  modeContent?: PublicProfileData["profile"]["modeContent"];
   links: ProfileLink[];
 }
 
@@ -137,6 +128,15 @@ const blankProfile: ProfileDraft = {
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "OI";
+}
+
+function ProfileMediaImage({ src, className }: { src: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? null : <img src={src} alt="" className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
+function changedFields(next: object, initial: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key])));
 }
 
 function formatDate(value: string | null) {
@@ -249,6 +249,7 @@ export function App() {
   const [stations, setStations] = useState<Station[]>([]);
   const [audits, setAudits] = useState<Audit[]>([]);
   const [editing, setEditing] = useState<(ProfileDraft & { id?: string }) | null>(null);
+  const originalProfile = useRef<ProfileDraft | null>(null);
   const [profileError, setProfileError] = useState("");
   const [message, setMessage] = useState("System ready");
   const [busy, setBusy] = useState(false);
@@ -341,7 +342,9 @@ export function App() {
     setBusy(true);
     try {
       const detail = await api<Profile>(`/api/v1/profiles/${profile.id}`, token);
-      setEditing({ ...blankProfile, ...detail, links: detail.links ?? [] });
+      const draft = { ...blankProfile, ...detail, links: detail.links ?? [] };
+      originalProfile.current = draft;
+      setEditing(draft);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load profile"); }
     finally { setBusy(false); }
   };
@@ -349,12 +352,20 @@ export function App() {
   const saveProfile = async () => {
     if (!editing || busy) return;
     setProfileError("");
-    const parsed = (editing.id ? UpdateProfileSchema : CreateProfileSchema).safeParse(editing);
+    const parsed = (editing.id ? UpdateAdminProfileSchema : CreateAdminProfileSchema).safeParse({
+      ...editing, links: editing.links.filter(link => link.label.trim() || link.url.trim()),
+    });
     if (!parsed.success) { setProfileError(parsed.error.issues[0]?.message ?? "Check your profile details."); return; }
     setBusy(true);
     try {
       const { id } = editing;
-      const payload = parsed.data;
+      let payload: object = parsed.data;
+      if (id && originalProfile.current) {
+        const { modeContent, ...fields } = parsed.data;
+        const { modeContent: originalMode, ...originalFields } = UpdateAdminProfileSchema.parse(originalProfile.current);
+        const modeChanges = changedFields(modeContent ?? {}, originalMode ?? {});
+        payload = { ...changedFields(fields, originalFields), ...(Object.keys(modeChanges).length ? { modeContent: modeChanges } : {}) };
+      }
       const saved = id
         ? await api<Profile>(`/api/v1/profiles/${id}`, token, { method: "PATCH", body: JSON.stringify(payload) })
         : await api<Profile>("/api/v1/profiles", token, { method: "POST", body: JSON.stringify(payload) });
@@ -515,40 +526,38 @@ export function App() {
             </div>
 
             <div className="profile-grid">
-              {filteredProfiles.map((profile) => (
-                <article className="profile-tile" key={profile.id}>
-                  <div className={"tile-cover theme-" + profile.theme.toLowerCase()}>
-                    <span className="cover-brand-glyph">ONEINFO DIGITAL PROFILE</span>
-                  </div>
-                  <div className="tile-avatar">{initials(profile.displayName)}</div>
-                  <div className="tile-status-tag">
-                    {profile.published ? (
-                      <span className="table-status-pill is-good">
-                        <span className="status-dot"></span>Published
+              {filteredProfiles.map(profile => {
+                const cover = profile.modeContent?.coverUrl;
+                const description = [profile.headline, profile.company].filter(Boolean).join(" · ") || profile.bio;
+                const slug = profile.handle || profile.publicSlug;
+                return (
+                  <article className="profile-tile" key={profile.id}>
+                    <div className={"tile-cover theme-" + profile.theme.toLowerCase()}>
+                      {cover && <ProfileMediaImage key={cover} src={cover} />}
+                    </div>
+                    <div className="tile-identity">
+                      <div className="tile-avatar" aria-hidden="true">
+                        {initials(profile.displayName)}
+                        {profile.avatarUrl && <ProfileMediaImage key={profile.avatarUrl} src={profile.avatarUrl} />}
+                      </div>
+                      <div className="tile-name">
+                        <h3 title={profile.displayName}>{profile.displayName}</h3>
+                        {description && <p title={description}>{description}</p>}
+                      </div>
+                      <span className={"table-status-pill " + (profile.published ? "is-good" : "is-warn")}>
+                        <span className="status-dot" />{profile.published ? "Published" : profile.temporary ? "Temporary" : "Draft"}
                       </span>
-                    ) : (
-                      <span className="table-status-pill is-warn">
-                        <span className="status-dot"></span>{profile.temporary ? "Temporary" : "Draft"}
-                      </span>
-                    )}
-                  </div>
-                  <h3>{profile.displayName}</h3>
-                  <p>{profile.headline || "No headline"}{profile.company ? " · " + profile.company : ""}</p>
-                  <div className="profile-slug-tag">
-                    <code>oneinfo / {profile.handle || profile.publicSlug}</code>
-                  </div>
-                  <div className="tile-actions">
-                    <button type="button" onClick={() => void editProfile(profile)}>Edit</button>
-                    <a
-                      href={profile.handle ? "/" + profile.handle : "?profile=" + profile.publicSlug}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {profile.published ? "Open profile ↗" : "Preview profile ↗"}
-                    </a>
-                  </div>
-                </article>
-              ))}
+                    </div>
+                    <div className="tile-actions">
+                      <code className="profile-slug-tag" title={slug}>{slug}</code>
+                      <button type="button" onClick={() => void editProfile(profile)}>Edit</button>
+                      <a href={profile.handle ? "/" + profile.handle : "?profile=" + profile.publicSlug} target="_blank" rel="noreferrer">
+                        {profile.published ? "Open profile ↗" : "Preview ↗"}
+                      </a>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
 
             {filteredProfiles.length === 0 ? (
@@ -931,20 +940,154 @@ function DataPanel({ title, columns, rows, emptyText = "No records yet" }: { tit
   return <section className="panel table-panel"><div className="panel-head"><div><p className="eyebrow">SYSTEM RECORDS</p><h2>{title}</h2></div><span>{rows.length} record{rows.length === 1 ? "" : "s"}</span></div><div className="data-table" role="region" aria-label={title} tabIndex={0}><table aria-label={title}><thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>{rows.length === 0 ? <p className="empty">{emptyText}</p> : null}</section>;
 }
 
-function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }: { token: string; value: ProfileDraft & { id?: string }; setValue: (value: ProfileDraft & { id?: string }) => void; onClose: () => void; onSave: () => void; busy: boolean; error: string }) {
+function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }: {
+  token: string;
+  value: ProfileDraft & { id?: string };
+  setValue: Dispatch<SetStateAction<(ProfileDraft & { id?: string }) | null>>;
+  onClose: () => void;
+  onSave: () => void;
+  busy: boolean;
+  error: string;
+}) {
   const [photoBusy, setPhotoBusy] = useState(false);
-  const currentValue = useRef(value);
-  currentValue.current = value;
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [previewOnMobile, setPreviewOnMobile] = useState(false);
+  const mediaBusy = photoBusy || coverBusy;
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const element = dialog.current; const opener = document.activeElement as HTMLElement | null; element?.showModal(); return () => { element?.close(); opener?.focus(); }; }, []);
-  const update = (field: keyof typeof blankProfile, next: unknown) => setValue({ ...currentValue.current, [field]: next });
-  const addLink = () => update("links", [...value.links, { label: "", url: "", sortOrder: value.links.length, active: true }]);
-  return <dialog ref={dialog} className="editor-panel" aria-label="Client profile editor" onCancel={event => { event.preventDefault(); if (!busy && !photoBusy) onClose(); }}><header><div><p className="eyebrow">CLIENT PROFILE</p><h2>{value.id ? "Edit digital identity" : "Create digital identity"}</h2></div><button disabled={busy || photoBusy} aria-label="Close profile editor" onClick={onClose}>×</button></header><div className="editor-layout"><form onSubmit={(event) => { event.preventDefault(); if (!photoBusy) onSave(); }}>
-    <ProfilePhoto value={value.avatarUrl} name={value.displayName} token={token} operator onChange={url => update("avatarUrl", url)} onBusy={setPhotoBusy} />
-    <div className="form-grid"><label>Public slug<input required disabled={Boolean(value.id)} value={value.publicSlug} onChange={(event) => update("publicSlug", event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label><label>Display name<input required value={value.displayName} onChange={(event) => update("displayName", event.target.value)} /></label><label>Headline<input value={value.headline} onChange={(event) => update("headline", event.target.value)} /></label><label>Company<input value={value.company} onChange={(event) => update("company", event.target.value)} /></label><label>Email<input type="email" value={value.email} onChange={(event) => update("email", event.target.value)} /></label><label>Phone<input value={value.phone} onChange={(event) => update("phone", event.target.value)} /></label><label>WhatsApp<input placeholder="Same as phone if empty" value={value.modeContent?.whatsapp ?? ""} onChange={(event) => update("modeContent", { ...value.modeContent, whatsapp: event.target.value, whatsappSameAsPhone: !event.target.value })} /></label><label>Website<input type="url" value={value.website} onChange={(event) => update("website", event.target.value)} /></label><label>Website label<input value={value.modeContent?.websiteLabel ?? ""} onChange={(event) => update("modeContent", { ...value.modeContent, websiteLabel: event.target.value })} /></label><label>Theme<select value={value.theme} onChange={(event) => update("theme", event.target.value as ProfileTheme)}><option value="MIDNIGHT">Midnight</option><option value="IVORY">Ivory</option><option value="MINT">Mint</option><option value="SAPPHIRE">Royal Sapphire</option><option value="TITANIUM">Titanium Noir</option><option value="ROSE_GOLD">Rose Gold Luxe</option><option value="BURGUNDY">Imperial Burgundy</option><option value="AMBER">Warm Amber</option><option value="AMETHYST">Royal Amethyst</option><option value="FROST">Nordic Frost</option><option value="ALPINE">Alpine Forest</option><option value="TERRACOTTA">Sunset Terracotta</option><option value="OCEANIC">Oceanic Cyan</option><option value="LAVENDER">Lavender Mist</option><option value="CARBON">Carbon Matrix</option></select></label><label className="full">Bio<textarea rows={3} value={value.bio} onChange={(event) => update("bio", event.target.value)} /></label></div>
-    <div className="links-editor"><div><h3>Profile links</h3><button type="button" disabled={value.links.length >= 12 || busy} onClick={addLink}>Add link</button></div>{value.links.map((link, index) => <div className="link-row" key={index}><input required aria-label={`Link ${index + 1} label`} maxLength={40} value={link.label} onChange={(event) => update("links", value.links.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item))} /><input required type="url" aria-label={`Link ${index + 1} URL`} maxLength={500} value={link.url} onChange={(event) => update("links", value.links.map((item, itemIndex) => itemIndex === index ? { ...item, url: event.target.value } : item))} /><button type="button" disabled={busy} aria-label={`Remove link ${index + 1}`} onClick={() => update("links", value.links.filter((_, itemIndex) => itemIndex !== index))}>×</button></div>)}</div>
-    <label className="publish-toggle"><input type="checkbox" disabled={value.temporary} checked={value.published} onChange={(event) => update("published", event.target.checked)} /><span></span><div><strong>{value.temporary ? "Temporary profile" : "Publish profile"}</strong><small>{value.temporary ? "The client activates this profile with their order secret code." : "Allow assigned NFC and QR cards to resolve publicly"}</small></div></label>
-    {error && <p role="alert" className="profile-save-error">{error}</p>}
-    <button className="save-button" disabled={busy || photoBusy} type="submit">{busy ? "Saving…" : "Save profile"}</button>
-  </form><div className={`editor-preview theme-${value.theme.toLowerCase().replace(/_/g, "-")}`}><span className="preview-brand">ONEINFO</span><div className="preview-avatar">{value.avatarUrl ? <img src={value.avatarUrl} alt="Profile preview" /> : initials(value.displayName)}</div><small>DIGITAL BUSINESS PROFILE</small><h3>{value.displayName || "Client name"}</h3><p>{value.headline || "Professional headline"}{value.company ? ` · ${value.company}` : ""}</p><div className="preview-actions"><i></i><i></i><i></i></div>{value.website ? <div className="preview-link">{value.modeContent?.websiteLabel?.trim() || value.website} <b>↗</b></div> : null}{value.links.filter(link => link.url.trim()).slice(0, 3).map((link, index) => <div className="preview-link" key={index}>{link.label.trim() || link.url}<b>↗</b></div>)}</div></div></dialog>;
+  useEffect(() => {
+    const element = dialog.current;
+    const opener = document.activeElement as HTMLElement | null;
+    element?.showModal();
+    return () => { element?.close(); opener?.focus(); };
+  }, []);
+  const update = <K extends keyof ProfileDraft>(field: K, next: ProfileDraft[K]) =>
+    setValue(current => current ? { ...current, [field]: next } : null);
+  const updateMode = (fields: NonNullable<ProfileDraft["modeContent"]>) =>
+    setValue(current => current ? { ...current, modeContent: { ...current.modeContent, ...fields } } : null);
+  const sections = value.modeContent?.aboutSections ?? [];
+  const updateSection = (index: number, fields: Partial<(typeof sections)[number]>) =>
+    updateMode({ aboutSections: sections.map((section, i) => i === index ? { ...section, ...fields } : section) });
+  const updateLink = (index: number, fields: Partial<ProfileLink>) =>
+    update("links", value.links.map((link, i) => i === index ? { ...link, ...fields } : link));
+  const samePhone = value.modeContent?.whatsappSameAsPhone !== false && (!value.modeContent?.whatsapp || value.modeContent.whatsapp === value.phone);
+  const themeName = PROFILE_THEMES.find(theme => theme.id === value.theme)?.name;
+  const preview = {
+    profile: {
+      ...value,
+      displayName: value.displayName.trim() || "Client name",
+      website: HttpUrlSchema.safeParse(value.website.trim()).data ?? "",
+    },
+    links: value.links.filter(link => link.active && link.label.trim() && HttpUrlSchema.safeParse(link.url.trim()).success),
+  };
+
+  return (
+    <dialog ref={dialog} className="editor-panel admin-profile-studio" aria-label="Client profile editor" onCancel={event => {
+      event.preventDefault();
+      if (!busy && !mediaBusy) onClose();
+    }}>
+      <header>
+        <div><p className="eyebrow">Client profiles</p><h2>{value.id ? "Edit profile" : "New client profile"}</h2></div>
+        <div className="admin-studio-header-actions">
+          <button type="button" className="admin-studio-preview-toggle" aria-pressed={previewOnMobile} aria-controls="admin-studio-preview" onClick={() => {
+            setPreviewOnMobile(previous => !previous);
+            dialog.current?.scrollTo(0, 0);
+          }}>{previewOnMobile ? "Back to edit" : "Preview"}</button>
+          <button type="button" disabled={busy || mediaBusy} aria-label="Close profile editor" onClick={onClose}>×</button>
+        </div>
+      </header>
+      <div className={`editor-layout${previewOnMobile ? " is-preview" : ""}`}>
+        <form className="admin-studio-form" onSubmit={event => { event.preventDefault(); if (!mediaBusy) onSave(); }}>
+          <fieldset className="studio-card">
+            <legend>Public profile</legend>
+            <div className="studio-media-block">
+              <span className="studio-media-label">Cover photo</span>
+              <CoverPhotoEditor value={value.modeContent?.coverUrl} theme={value.theme} token={token} operator onChange={coverUrl => updateMode({ coverUrl })} onBusy={setCoverBusy} />
+            </div>
+            <ProfilePhoto value={value.avatarUrl} name={value.displayName} token={token} operator onChange={url => update("avatarUrl", url)} onBusy={setPhotoBusy} />
+            <div className="studio-form-grid">
+              <label>Display name<input autoComplete="off" required minLength={2} maxLength={120} value={value.displayName} onChange={event => update("displayName", event.target.value)} /></label>
+              <label>Headline / profession<input maxLength={160} value={value.headline} onChange={event => update("headline", event.target.value)} /></label>
+              <label className="studio-col-span-2">Company<input maxLength={120} value={value.company} onChange={event => update("company", event.target.value)} /></label>
+            </div>
+          </fieldset>
+
+          <fieldset className="studio-card">
+            <legend>Contact details</legend>
+            <div className="studio-form-grid">
+              <label>Public email<input type="email" value={value.email} onChange={event => update("email", event.target.value)} /></label>
+              <label>Public phone<input type="tel" maxLength={40} value={value.phone} onChange={event => update("phone", event.target.value)} /></label>
+              <div className="studio-field-group studio-whatsapp-field studio-col-span-2">
+                <div className="studio-field-label-row">
+                  <label htmlFor="admin-studio-whatsapp"><WhatsAppIcon size={14} /> WhatsApp number</label>
+                  <label className="admin-studio-check">
+                    <input type="checkbox" checked={samePhone} onChange={event => updateMode(event.target.checked ? { whatsappSameAsPhone: true, whatsapp: "" } : { whatsappSameAsPhone: false })} /> Same as phone
+                  </label>
+                </div>
+                <input id="admin-studio-whatsapp" type="tel" maxLength={40} disabled={samePhone} value={samePhone ? value.phone : value.modeContent?.whatsapp ?? ""} onChange={event => updateMode({ whatsapp: event.target.value })} />
+              </div>
+              <label>Address<input maxLength={300} value={value.modeContent?.address ?? ""} onChange={event => updateMode({ address: event.target.value })} /></label>
+              <label>Map link<input type="url" maxLength={500} value={value.modeContent?.mapUrl ?? ""} onChange={event => updateMode({ mapUrl: event.target.value })} /></label>
+            </div>
+          </fieldset>
+
+          <fieldset className="studio-card admin-studio-about">
+            <legend>About</legend>
+            <label>Bio<textarea rows={4} maxLength={PROFILE_BIO_MAX_LENGTH} value={value.bio} onChange={event => update("bio", event.target.value)} /></label>
+            {sections.map((section, index) => (
+              <div className="studio-about-section" role="group" aria-label={`About section ${index + 1}`} key={index}>
+                <div className="studio-about-section-header">
+                  <strong>Section {index + 1}</strong>
+                  <button type="button" className="studio-btn-remove" onClick={() => updateMode({ aboutSections: sections.filter((_, i) => i !== index) })}>Remove section</button>
+                </div>
+                <label>Heading<input maxLength={PROFILE_ABOUT_HEADING_MAX_LENGTH} value={section.heading} onChange={event => updateSection(index, { heading: event.target.value })} /></label>
+                <label>Section text<textarea rows={3} maxLength={PROFILE_BIO_MAX_LENGTH} value={section.body} onChange={event => updateSection(index, { body: event.target.value })} /></label>
+              </div>
+            ))}
+            <button type="button" className="studio-btn-add" disabled={sections.length >= PROFILE_ABOUT_MAX_SECTIONS} onClick={() => updateMode({ aboutSections: [...sections, { heading: "", body: "" }] })}>+ Add section</button>
+          </fieldset>
+
+          <fieldset className="studio-card admin-studio-links">
+            <legend>Social &amp; other links</legend>
+            <div className="studio-form-grid">
+              <label>Website label<input maxLength={60} value={value.modeContent?.websiteLabel ?? ""} onChange={event => updateMode({ websiteLabel: event.target.value })} /></label>
+              <label>Website URL<input type="url" maxLength={500} value={value.website} onChange={event => update("website", event.target.value)} /></label>
+            </div>
+            {value.links.map((link, index) => (
+              <div className="admin-studio-link" key={link.id ?? index}>
+                <label>Label<input required={Boolean(link.url.trim())} aria-label={`Link ${index + 1} label`} maxLength={40} value={link.label} onChange={event => updateLink(index, { label: event.target.value })} /></label>
+                <label>URL<input required={Boolean(link.label.trim())} type="url" aria-label={`Link ${index + 1} URL`} maxLength={500} value={link.url} onChange={event => updateLink(index, { url: event.target.value })} /></label>
+                <button className="studio-btn-remove" type="button" aria-label={`Remove link ${index + 1}`} onClick={() => update("links", value.links.filter((_, i) => i !== index))}>×</button>
+              </div>
+            ))}
+            <button type="button" className="studio-btn-add" disabled={value.links.length >= 12} onClick={() => update("links", [...value.links, { label: "", url: "", sortOrder: value.links.length, active: true }])}>+ Add link</button>
+          </fieldset>
+
+          <fieldset className="studio-card">
+            <legend>Card settings</legend>
+            <div className="studio-form-grid">
+              <label>Theme<select value={value.theme} onChange={event => update("theme", event.target.value as ProfileTheme)}>
+                {PROFILE_THEMES.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
+              </select></label>
+              <label>Public slug<input required readOnly={Boolean(value.id)} maxLength={64} value={value.publicSlug} onChange={event => update("publicSlug", event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>
+            </div>
+            <label className="admin-studio-check admin-studio-publish">
+              <input type="checkbox" disabled={value.temporary} checked={value.published} onChange={event => update("published", event.target.checked)} />
+              {value.temporary ? "The client publishes this profile during card activation." : "Publish profile"}
+            </label>
+          </fieldset>
+
+          <div className="admin-studio-save">
+            {error && <p role="alert" className="profile-save-error">{error}</p>}
+            <button className="studio-save-button" disabled={busy || mediaBusy} type="submit">{mediaBusy ? "Uploading…" : busy ? "Saving…" : "Save profile"}</button>
+          </div>
+        </form>
+        <aside id="admin-studio-preview" className="admin-studio-preview" aria-label="Live profile preview">
+          <div className="studio-preview-header"><h3>Live preview</h3><span className="studio-theme-indicator">{themeName}</span></div>
+          <div className="studio-card-preview-wrap" tabIndex={0} aria-label="Scrollable profile preview">
+            <div inert><ProfileView data={preview} /></div>
+          </div>
+        </aside>
+      </div>
+    </dialog>
+  );
 }

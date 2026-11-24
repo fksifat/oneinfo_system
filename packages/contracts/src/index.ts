@@ -206,6 +206,12 @@ export const ProfileModesSchema = z.object({
   address: z.string().trim().max(300).optional(),
   coverUrl: z.union([HttpUrlSchema, z.literal("")]).optional(),
 });
+export const CreateAdminProfileSchema = CreateProfileSchema.extend({
+  bio: z.string().max(PROFILE_BIO_MAX_LENGTH).default(""),
+  modeContent: ProfileModesSchema.pick({ aboutSections: true, coverUrl: true, websiteLabel: true, whatsapp: true, whatsappSameAsPhone: true, address: true, mapUrl: true }).optional(),
+});
+export const UpdateAdminProfileSchema = CreateAdminProfileSchema.omit({ publicSlug: true }).partial();
+
 export const CustomerProfileSchema = CreateProfileSchema.omit({ publicSlug: true, published: true }).extend({
   links: z.array(ProfileLinkSchema.extend({ platform: ProfileLinkPlatformSchema.optional() })).max(12).default([]),
   bio: z.string().max(PROFILE_BIO_MAX_LENGTH).default(""),
