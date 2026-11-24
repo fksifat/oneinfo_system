@@ -6,11 +6,11 @@ import { ensureProfileHandle } from "../domain/profile-handles.js";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AssignCardSchema, contactVcard, CreateProfileSchema, UpdateProfileSchema } from "@oneinfo/contracts";
-import { and, asc, eq, getTableColumns, isNull, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, isNull, isNotNull, notExists, or, sql } from "drizzle-orm";
 import { requireOperator, optionalOperator } from "../auth.js";
 import { config } from "../config.js";
 import { db } from "../db/client.js";
-import { auditLogs, cardBatches, customerAccounts, companies, companyEmployees, cardActivationSecrets, cardEvents, cards, customerProfiles, orderCardAllocations, orderActivationProfiles, profileLinks } from "../db/schema.js";
+import { auditLogs, cardBatches, customerAccounts, companies, companyEmployees, cardActivationSecrets, cardEvents, cards, customerProfiles, orderCardAllocations, orderActivationProfiles, profileLinks, storeOrders } from "../db/schema.js";
 import { parseBody, sendCreated } from "../http.js";
 
 export const publicProfileFields = {
@@ -128,7 +128,12 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
     await requireOperator(request, ["SUPER_ADMIN", "AUDITOR"]);
     const { page, query } = adminPage(request.query);
     const { visibility } = parseBody(z.object({ visibility: z.literal("draft").optional() }), request.query);
-    const profiles = await db.select({ ...getTableColumns(customerProfiles), temporary: sql<boolean>`exists (select 1 from ${orderActivationProfiles} p where p.profile_id = ${customerProfiles.id} and p.redeemed_at is null)` }).from(customerProfiles).where(and(visibility ? eq(customerProfiles.published, false) : undefined,
+    const cancelledOrderDraft = db.select({ id: orderActivationProfiles.id }).from(orderActivationProfiles)
+      .innerJoin(storeOrders, eq(storeOrders.id, orderActivationProfiles.orderId))
+      .where(and(eq(orderActivationProfiles.profileId, customerProfiles.id), isNull(orderActivationProfiles.redeemedAt), isNotNull(storeOrders.cancelledAt)));
+    const profiles = await db.select({ ...getTableColumns(customerProfiles), temporary: sql<boolean>`exists (select 1 from ${orderActivationProfiles} p where p.profile_id = ${customerProfiles.id} and p.redeemed_at is null)` }).from(customerProfiles).where(and(
+      visibility ? eq(customerProfiles.published, false) : undefined,
+      or(eq(customerProfiles.published, true), notExists(cancelledOrderDraft)),
       sql`position(lower(${query}) in lower(${customerProfiles.displayName} || ' ' || ${customerProfiles.company} || ' ' || ${customerProfiles.publicSlug} || ' ' || coalesce(${customerProfiles.handle}, '') || ' ' || ${customerProfiles.email})) > 0`))
       .orderBy(asc(customerProfiles.displayName), asc(customerProfiles.id)).limit(101).offset((page - 1) * 100);
     return { items: profiles.slice(0, 100), hasMore: profiles.length > 100 };
