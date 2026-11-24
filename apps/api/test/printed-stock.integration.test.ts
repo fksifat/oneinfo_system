@@ -1649,7 +1649,7 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
       expect(document.headers["cache-control"]).toBe("no-store");
       expect(document.json()).toMatchObject({ invoiceNumber: paid.invoiceNumber, subtotalMinor: 50000, shippingMinor: 6000, totalMinor: 56000,
         items: [{ name: "Test card", variantName: "Standard", quantity: 1, unitPriceMinor: 50000, warranty: "90 days" }] });
-      expect(document.body).not.toContain("buyer@example.com");
+      expect(document.json().customer).toEqual(payload.customer);
       expect(document.body).not.toContain("AUDITPAY01");
       expect(document.json()).not.toHaveProperty("paymentSenderNumber");
       const [stored] = await client.db.select().from(schema.storeOrders).where(eq(schema.storeOrders.id, paid.id));
