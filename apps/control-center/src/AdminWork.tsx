@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api } from "./api.js";
 import { orderLink, workstationLink } from "./admin-links.js";
 import { CardPassport } from "./CardPassport.js";
 
@@ -73,12 +73,16 @@ export function WorkQueue({ token }: { token: string }) {
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
+    let pending = false;
     setResult(undefined); setError("");
     async function load() {
+      if (pending) return;
+      pending = true;
       try {
-        const result = await api<{ items: Task[]; hasMore: boolean }>(`/api/v1/admin/tasks?page=${page}${stage ? `&stage=${stage}` : ""}`, token);
+        const result = await api<{ items: Task[]; hasMore: boolean }>(`/api/v1/admin/tasks?page=${page}${stage ? `&stage=${stage}` : ""}`, token, { signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT) });
         if (current) { setResult(result); setError(""); }
       } catch (e) { if (current) setError(e instanceof Error ? e.message : "Could not load work."); }
+      finally { pending = false; }
     }
     void load();
     const timer = window.setInterval(() => void load(), 5000);

@@ -1,6 +1,7 @@
 import { orderLink } from "./admin-links.js";
 import { useEffect, useState } from "react";
-import { api } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api } from "./api.js";
+import { AdminLoading } from "./AdminLoading.js";
 
 type Review = { id: string; orderId: string; productId: string; productName: string; displayName: string; rating: number; title: string; body: string; status: "PENDING" | "PUBLISHED" | "REJECTED"; createdAt: string; seen: boolean };
 
@@ -20,14 +21,16 @@ export function Reviews({ token }: { token: string }) {
   const [query, setQuery] = useState("");
   const [more, setMore] = useState(false);
   const [items, setItems] = useState<Review[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
 
   async function load() {
     try {
-      const result = await api<{ items: Review[]; hasMore: boolean }>(`/api/v1/reviews/admin?page=${page}&query=${encodeURIComponent(query)}${inbox ? `&inbox=${inbox}` : ""}`, token);
+      const result = await api<{ items: Review[]; hasMore: boolean }>(`/api/v1/reviews/admin?page=${page}&query=${encodeURIComponent(query)}${inbox ? `&inbox=${inbox}` : ""}`, token, { signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT) });
       setItems(result.items);
       setMore(result.hasMore);
+      setLoaded(true);
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load reviews.");
@@ -97,7 +100,8 @@ export function Reviews({ token }: { token: string }) {
       </div>
 
       {error && <p role="alert" className="review-error-banner">{error}</p>}
-      {items.length === 0 && !error && <p className="empty">No reviews submitted yet.</p>}
+      {!error && !loaded && <AdminLoading label="Loading reviews…" />}
+      {!error && loaded && items.length === 0 && <p className="empty">No reviews submitted yet.</p>}
 
       <div className="reviews-list-stack">
         {items.map(review => (

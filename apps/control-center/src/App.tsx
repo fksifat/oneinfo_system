@@ -3,11 +3,12 @@ import { BatchReprint } from "./BatchReprint.js";
 import { productionUrl as PRODUCTION_URL, workstationLink } from "./admin-links.js";
 import { Orders } from "./Orders.js";
 import { AdminTrackingHub } from "./AdminTrackingHub.js";
+import { AdminLoading } from "./AdminLoading.js";
 import { Products } from "./Products.js";
 import { Reviews } from "./Reviews.js";
 import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { api } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api } from "./api.js";
 import { CoverPhotoEditor } from "./CoverPhotoEditor.js";
 import { ProfilePhoto } from "./ProfilePhoto.js";
 import { ProfileView, ProfileSkeleton, WhatsAppIcon, type PublicProfileData } from "./ProfileView.js";
@@ -27,6 +28,7 @@ const nav: { id: View; label: string; icon: string }[] = [
   { id: "companies", label: "Companies", icon: "▦" },
 ];
 const currentView = () => nav.find(item => item.id === window.location.hash.slice(1))?.id ?? "overview";
+const dashboardViews = new Set<View>(["overview", "profiles", "cards", "assigned", "batches", "stations", "audit"]);
 const navGroups: { label: string; pages: View[] }[] = [
   { label: "Workspace", pages: ["overview", "orders", "tracking", "products", "reviews"] },
   { label: "Production", pages: ["cards", "assigned", "batches", "production", "stations"] },
@@ -259,17 +261,29 @@ export function App() {
   const [listPage, setListPage] = useState(1);
   const [listQuery, setListQuery] = useState("");
   const [listMore, setListMore] = useState({ profiles: false, batches: false, audit: false });
-  useEffect(() => { setSearch(""); setListQuery(""); setListPage(1); setCardPages(1); setReprintBatch(""); }, [view]);
   useEffect(() => { const timer = setTimeout(() => { setListQuery(search); setListPage(1); setCardPages(1); }, 300); return () => clearTimeout(timer); }, [search]);
-  const listParams = (target: string) => `?page=${view === target ? listPage : 1}&query=${encodeURIComponent(view === target ? listQuery : "")}${target === "profiles" && view === target && draftProfiles ? "&visibility=draft" : ""}`;
   const [syncError, setSyncError] = useState("");
   const [lastSynced, setLastSynced] = useState("");
-  const refreshing = useRef<symbol | undefined>(undefined);
+  const [loadedView, setLoadedView] = useState<View>();
+  const refreshRequest = useRef<AbortController | undefined>(undefined);
+  const dashboardView = dashboardViews.has(view);
+  const sectionReady = loadedView === view;
   useEffect(() => {
-    const changed = () => { setView(currentView()); window.scrollTo(0, 0); };
+    const changed = () => {
+      const nextView = currentView();
+      if (nextView !== view) {
+        setView(nextView);
+        setSearch("");
+        setListQuery("");
+        setListPage(1);
+        setCardPages(1);
+        setReprintBatch("");
+      }
+      window.scrollTo(0, 0);
+    };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     const expired = () => { localStorage.removeItem("oneinfo.admin.token"); setToken(""); };
@@ -291,50 +305,64 @@ export function App() {
     } finally { setBusy(false); }
   };
 
-  const refresh = useCallback(async () => {
-    if (!token || refreshing.current) return;
-    const refreshId = Symbol();
-    refreshing.current = refreshId;
+  const refresh = useCallback(async (replacePending = false) => {
+    if (!token || currentView() !== view || (refreshRequest.current && !replacePending)) return;
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    refreshRequest.current = request;
+    const deadline = window.setTimeout(() => request.abort(), ADMIN_READ_TIMEOUT);
+    const read = <T,>(path: string) => api<T>(path, token, { signal: request.signal });
+    const listParams = `?page=${listPage}&query=${encodeURIComponent(listQuery)}`;
     try {
       const [summary, profileList, cardList, batchList, stationList, auditList] = await Promise.all([
-        api<Overview>("/api/v1/admin/overview", token),
-        view === "profiles" ? api<{ items: Profile[]; hasMore: boolean }>(`/api/v1/profiles${listParams("profiles")}`, token) : undefined,
+        view === "overview" ? read<Overview>("/api/v1/admin/overview") : undefined,
+        view === "profiles" ? read<{ items: Profile[]; hasMore: boolean }>(`/api/v1/profiles${listParams}${draftProfiles ? "&visibility=draft" : ""}`) : undefined,
         view === "cards" || view === "assigned" ? (async () => {
           const items: CardRow[] = [];
           let hasMore = true;
           for (let page = 0; page < cardPages && hasMore; page++) {
-            const response = await api<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" && inventoryFilter ? `&status=${inventoryFilter}` : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`, token);
+            const response = await read<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" && inventoryFilter ? `&status=${inventoryFilter}` : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`);
             items.push(...response.items); hasMore = response.hasMore;
           }
           return { items, hasMore };
         })() : undefined,
-        view === "batches" ? api<{ items: Batch[]; hasMore: boolean }>(`/api/v1/admin/batches${listParams("batches")}&print=${printFilter}`, token) : undefined,
-        view === "stations" ? api<{ items: Station[] }>("/api/v1/admin/stations", token) : undefined,
-        view === "audit" ? api<{ items: Audit[]; hasMore: boolean }>(`/api/v1/admin/audit-logs${listParams("audit")}`, token) : undefined,
+        view === "batches" ? read<{ items: Batch[]; hasMore: boolean }>(`/api/v1/admin/batches${listParams}&print=${printFilter}`) : undefined,
+        view === "stations" ? read<{ items: Station[] }>("/api/v1/admin/stations") : undefined,
+        view === "audit" ? read<{ items: Audit[]; hasMore: boolean }>(`/api/v1/admin/audit-logs${listParams}`) : undefined,
+        dashboardView ? undefined : read("/health"),
       ]);
-      if (refreshing.current !== refreshId) return;
-      setOverview(summary);
+      if (refreshRequest.current !== request) return;
+      if (summary) setOverview(summary);
       if (profileList) setProfiles(profileList.items);
-      setListMore(current => ({ profiles: profileList?.hasMore ?? current.profiles, batches: batchList?.hasMore ?? current.batches, audit: auditList?.hasMore ?? current.audit }));
+      if (profileList || batchList || auditList) setListMore(current => ({ profiles: profileList?.hasMore ?? current.profiles, batches: batchList?.hasMore ?? current.batches, audit: auditList?.hasMore ?? current.audit }));
       if (cardList) { setCards(cardList.items); setMoreCards(cardList.hasMore); }
       if (batchList) setBatches(batchList.items);
       if (stationList) setStations(stationList.items);
       if (auditList) setAudits(auditList.items);
+      setLoadedView(view);
       setSyncError("");
       setLastSynced(new Date().toLocaleTimeString());
     } catch (error) {
-      if (refreshing.current !== refreshId) return;
-      const message = error instanceof Error ? error.message : "Could not refresh data";
-      setSyncError(message); setMessage(message);
-    } finally { if (refreshing.current === refreshId) refreshing.current = undefined; }
-  }, [token, cardPages, listPage, listQuery, view, draftProfiles, inventoryFilter, printFilter]);
+      if (refreshRequest.current !== request) return;
+      setSyncError(request.signal.aborted ? "The request timed out."
+        : error instanceof Error ? error.message : "Could not refresh data");
+    } finally {
+      window.clearTimeout(deadline);
+      if (refreshRequest.current === request) refreshRequest.current = undefined;
+    }
+  }, [token, cardPages, listPage, listQuery, view, dashboardView, draftProfiles, inventoryFilter, printFilter]);
 
   useEffect(() => {
     void refresh();
     const interval = window.setInterval(() => void refresh(), 5000);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
-    return () => { refreshing.current = undefined; window.clearInterval(interval); window.removeEventListener("focus", onFocus); };
+    return () => {
+      refreshRequest.current?.abort();
+      refreshRequest.current = undefined;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [refresh]);
 
   const editProfile = async (profile: Profile) => {
@@ -371,7 +399,7 @@ export function App() {
         : await api<Profile>("/api/v1/profiles", token, { method: "POST", body: JSON.stringify(payload) });
       setEditing(null);
       setMessage(`${saved.displayName} saved`);
-      await refresh();
+      await refresh(true);
     } catch (error) { setProfileError(error instanceof Error ? error.message : "Could not save profile"); }
     finally { setBusy(false); }
   };
@@ -381,7 +409,7 @@ export function App() {
     setBusy(true);
     try {
       const result = await api<{ recovered: number }>(`/api/v1/admin/stations/${station.id}/recover-jobs`, token, { method: "POST" });
-      setMessage(`${result.recovered} jobs recovered. Register a new station before continuing.`); await refresh();
+      setMessage(`${result.recovered} jobs recovered. Register a new station before continuing.`); await refresh(true);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Job recovery failed."); }
     finally { setBusy(false); }
   };
@@ -391,7 +419,7 @@ export function App() {
     try {
       await api(`/api/v1/admin/stations/${station.id}/revoke`, token, { method: "POST" });
       setMessage(`${station.stationCode} revoked`);
-      await refresh();
+      await refresh(true);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not revoke station"); }
     finally { setBusy(false); }
   };
@@ -437,7 +465,7 @@ export function App() {
             return <button key={id} aria-current={view === id ? "page" : undefined} className={view === id ? "active" : ""} onClick={() => { window.location.hash = id; }}><NavIcon name={id} />{item.label}</button>;
           })}
         </div>)}</nav>
-        <div className="sidebar-foot"><span className={`health-dot ${syncError ? "offline" : ""}`}></span><div><strong>{syncError ? "API disconnected" : lastSynced ? "Live API connected" : "Connecting…"}</strong><small>{lastSynced ? `Synced ${lastSynced} · every 5s` : "Connecting to shared production API"}</small></div></div>
+        <div className="sidebar-foot"><span className={`health-dot ${syncError ? "offline" : lastSynced ? "online" : ""}`}></span><div><strong>{syncError ? "API disconnected" : lastSynced ? "Live API connected" : "Connecting…"}</strong><small>{lastSynced ? `${dashboardView ? "Synced" : "Checked"} ${lastSynced} · every 5s` : "Connecting to shared production API"}</small></div></div>
 
       </aside>
 
@@ -447,12 +475,12 @@ export function App() {
             <span className="workspace-breadcrumb">{currentGroupLabel} <i aria-hidden="true">/</i> {nav.find((item) => item.id === view)?.label}</span>
             <h1>{nav.find((item) => item.id === view)?.label}</h1>
           </div>
-          <div className="header-tools">{view === "orders" && <button className="quiet" onClick={() => setOrdersSettingsOpen(true)}>Settings</button>}{view !== "orders" && view !== "custom-orders" && <button className="quiet" onClick={() => void refresh()}>Refresh</button>}<div className="user-chip" title="Operator: FA">FA</div></div>
+          <div className="header-tools">{view === "orders" && <button className="quiet" onClick={() => setOrdersSettingsOpen(true)}>Settings</button>}{dashboardView && <button className="quiet" onClick={() => void refresh(true)}>Refresh</button>}<div className="user-chip" title="Operator: FA">FA</div></div>
         </header>
-        {syncError && <div className="workspace-error" role="alert"><span>Live updates paused: {syncError}</span><button className="quiet" onClick={() => void refresh()}>Retry connection</button></div>}
-        {!lastSynced && !syncError && <p role="status">Loading your workspace…</p>}
+        {syncError && <div className="workspace-error" role="alert"><span>Live updates paused: {syncError}</span><button className="quiet" onClick={() => void refresh(true)}>Retry connection</button></div>}
+        {dashboardView && !sectionReady && !syncError && <AdminLoading label={`Loading ${nav.find(item => item.id === view)?.label.toLowerCase()}…`} />}
 
-        {view === "overview" && overview ? <section className="dashboard">
+        {view === "overview" && sectionReady && overview ? <section className="dashboard">
           {overview.attention && <NeedsAttention counts={overview.attention} />}
           {!!overview.stockAlerts?.length && (
             <div className="stock-alert-strip" role="alert">
@@ -492,7 +520,7 @@ export function App() {
         {view === "reviews" ? <Reviews token={token} /> : null}
         {view === "companies" ? <TeamAdmin token={token} /> : null}
 
-        {view === "profiles" ? (
+        {view === "profiles" && sectionReady ? (
           <section className="client-profiles-view">
             <ActivationFollowUp token={token} />
             <div className="list-toolbar profiles-toolbar-console">
@@ -581,7 +609,7 @@ export function App() {
           </section>
         ) : null}
 
-        {view === "cards" || view === "assigned" ? (
+        {(view === "cards" || view === "assigned") && sectionReady ? (
           <>
             <div className="production-controls">
               <label>Search cards<input type="search" maxLength={120} value={search} placeholder="Card code, link, client or batch" onChange={e => setSearch(e.target.value)} /></label>
@@ -642,7 +670,7 @@ export function App() {
             )}
           </>
         ) : null}
-        {["batches", "audit"].includes(view) && (
+        {sectionReady && ["batches", "audit"].includes(view) && (
           <div className="search-filter-console">
             <label className="console-search-label">
               <span className="control-kicker">Search {view}</span>
@@ -659,7 +687,7 @@ export function App() {
             </label>
           </div>
         )}
-        {view === "batches" ? (
+        {view === "batches" && sectionReady ? (
           <>
             <div className="production-controls">
               <label>Print confirmation<select value={printFilter} onChange={e => { setPrintFilter(e.target.value); setListPage(1); setReprintBatch(""); }}><option value="all">All batches</option><option value="pending">Awaiting print confirmation</option><option value="confirmed">Confirmed printed stock</option></select></label>
@@ -711,7 +739,7 @@ export function App() {
             />
           </>
         ) : null}
-        {view === "stations" ? (
+        {view === "stations" && sectionReady ? (
           <section className="panel operation-panel stations-panel">
             <div className="panel-head stations-panel-head">
               <div>
@@ -799,7 +827,7 @@ export function App() {
             </div>
           </section>
         ) : null}
-        {view === "audit" ? (
+        {view === "audit" && sectionReady ? (
           <DataPanel
             title="Audit history"
             columns={["Action", "Target", "Identifier", "Time"]}
@@ -844,7 +872,7 @@ export function App() {
             )}
           </section>
         ) : null}
-        {(view === "profiles" || view === "batches" || view === "audit") && (
+        {sectionReady && (view === "profiles" || view === "batches" || view === "audit") && (
           <nav className="list-pagination-bar" aria-label="List pages">
             <button className="pagination-button" disabled={listPage === 1} onClick={() => setListPage(page => page - 1)}>
               Previous page
