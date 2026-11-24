@@ -4,8 +4,8 @@ import {
   ActivateCardSchema, CustomerProfileSchema, HttpUrlSchema, PROFILE_BIO_MAX_LENGTH,
   PROFILE_ABOUT_HEADING_MAX_LENGTH, PROFILE_ABOUT_MAX_SECTIONS, type ContactLead,
 } from "@oneinfo/contracts";
-import { ProfileView, ProfileSkeleton, ShareContact, SocialBrandIcon, WhatsAppIcon, type PublicProfileData } from "./ProfileView.js";
-import { PRESET_PLATFORMS, changeLinkPlatform, prepareProfileLinks, savedLinkPlatform, type EditableProfileLink } from "./profile-links.js";
+import { ProfileView, ProfileSkeleton, ShareContact, SocialBrandIcon, WhatsAppIcon, restoreStoredLinkPlatform, type PublicProfileData } from "./ProfileView.js";
+import { PRESET_PLATFORMS, changeLinkPlatform, prepareProfileLinks, type EditableProfileLink } from "./profile-links.js";
 import { customerApi } from "./customer-api.js";
 import type { z } from "zod";
 
@@ -505,7 +505,7 @@ export function CardPortal({
       ...owner.profile,
       links: owner.profile.links.map(link => ({
         ...link,
-        platform: savedLinkPlatform(link, owner.profile.modeContent?.linkPlatforms),
+        platform: restoreStoredLinkPlatform(link, owner.profile.modeContent?.linkPlatforms),
       })),
     });
     navigate("details");

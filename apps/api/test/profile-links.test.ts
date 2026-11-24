@@ -1,7 +1,7 @@
 import { CustomerProfileSchema, ProfileModesSchema } from "@oneinfo/contracts";
 import { expect, it } from "vitest";
 import { changeLinkPlatform, prepareProfileLinks, PRESET_PLATFORMS, savedLinkPlatform } from "../../control-center/src/profile-links.js";
-import { detectSocialBrand } from "../../control-center/src/ProfileView.js";
+import { detectSocialBrand, restoreStoredLinkPlatform } from "../../control-center/src/ProfileView.js";
 
 const link = (label = "", url = "") => ({ label, url, sortOrder: 0, active: true });
 
@@ -53,4 +53,26 @@ it("restores an explicit platform only for the original saved link", () => {
   const platform = savedLinkPlatform({ id: linkId }, linkPlatforms);
   expect(detectSocialBrand("https://x.com/owner", "My homepage", platform)).toEqual({ name: "My homepage", kind: "globe" });
   expect(savedLinkPlatform({ id: "310aad96-c385-47c1-afb9-05b8545b5233" }, linkPlatforms)).toBeUndefined();
+});
+
+
+it.each([
+  ["Portfolio", "https://portfolio.example.org/", "portfolio"],
+  ["Facebook", "https://facebook.com/owner", "facebook"],
+  ["Instagram", "https://instagram.com/owner", "instagram"],
+  ["LinkedIn", "https://linkedin.com/in/owner", "linkedin"],
+  ["GitHub", "https://github.com/owner", "github"],
+  ["My repository", "https://github.com/owner", "github"],
+  ["My website", "https://iamrifat.com/", undefined],
+  ["My website", "https://example.org/twitter.com", undefined],
+  ["", "", undefined],
+])("recovers known platforms from old saved links (%s, %s)", (label, url, platform) => {
+  expect(restoreStoredLinkPlatform({ label, url }, undefined)).toBe(platform);
+});
+
+it("prefers a saved choice over the legacy label and domain", () => {
+  const id = "ad8ded36-8280-43b2-b840-a02988b90200";
+  expect(restoreStoredLinkPlatform({ id, label: "Facebook", url: "https://facebook.com/owner" }, [
+    { linkId: id, platform: "globe" },
+  ])).toBe("globe");
 });

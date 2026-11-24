@@ -26,6 +26,12 @@ export const PRESET_PLATFORMS = [
   { id: "globe", shortLabel: "Website", label: "Website / Other" },
 ] as const satisfies readonly { id: LinkPlatform; label: string; shortLabel: string }[];
 
+export function findPlatformByLabel(label: string) {
+  const normalized = label.trim().toLowerCase();
+  return PRESET_PLATFORMS.find(p =>
+    [p.id, p.label.toLowerCase(), p.shortLabel.toLowerCase()].includes(normalized));
+}
+
 export function changeLinkPlatform(link: EditableProfileLink, targetKind: string): EditableProfileLink {
   const chosen = PRESET_PLATFORMS.find(p => p.id === targetKind);
   if (!chosen) return link;
