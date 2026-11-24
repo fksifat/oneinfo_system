@@ -1,7 +1,8 @@
 import { printTemplateUrl } from "./print-artwork.js";
 import { useCallback, useEffect, useLayoutEffect, useState, useRef } from "react";
 import { printFinish, ProductImageSchema, ProductInputSchema, productMedia, discountPercent, variantPrice, type Product, type ProductInput, type ProductVariant } from "@oneinfo/contracts";
-import { api, productMediaUrl } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api, productMediaUrl } from "./api.js";
+import { AdminLoading } from "./AdminLoading.js";
 import { ProductMediaEditor } from "./ProductMediaEditor.js";
 import oneinfoLogo from "./assets/oneinfo-logo.svg";
 
@@ -71,7 +72,7 @@ export function Products({ token }: { token: string }) {
   const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const load = useCallback(async () => {
-    try { const data = await api<{items: Product[]}>("/api/v1/products", token); setItems(data.items); setLoaded(true); setError(""); }
+    try { const data = await api<{items: Product[]}>("/api/v1/products", token, { signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT) }); setItems(data.items); setLoaded(true); setError(""); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not load products"); }
   }, [token]);
   useEffect(() => { void load(); }, [load]);
@@ -171,7 +172,7 @@ export function Products({ token }: { token: string }) {
       <div>
         <span className="eyebrow">HARDWARE CATALOG</span>
         <h2>Your card collection</h2>
-        <p>{items.length} products · Manage physical cards, finishes, pricing and digital storefront visibility.</p>
+        <p>{loaded && `${items.length} products · `}Manage physical cards, finishes, pricing and digital storefront visibility.</p>
       </div>
       <button className="catalog-primary" onClick={() => edit()}>+ New product</button>
     </div>
@@ -189,7 +190,7 @@ export function Products({ token }: { token: string }) {
 
     {error && !editing && <p role="alert" className="product-error">{error}</p>}
     {notice && <p role="status" className="catalog-notice">{notice}</p>}
-    {!loaded && !error && <p className="empty">Loading products…</p>}
+    {!loaded && !error && <AdminLoading label="Loading products…" />}
 
     <div className="product-admin-grid">
       {filtered.map(p => {

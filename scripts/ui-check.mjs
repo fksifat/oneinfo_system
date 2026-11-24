@@ -95,7 +95,7 @@ try {
   socket = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let seq = 0, requestedWidth = 390; const waiting = new Map(); const browserErrors = []; const adminReads = [];
-  let failProfileSave=false,failOverview=false,expirePairingSoon=false;
+  let failProfileSave=false,failInventory=false,delayInventory=false,expirePairingSoon=false;
   const backupBytes=Buffer.from('PGDMP browser-only backup fixture');
   const backupId=crypto.randomUUID();
   const backupFixture={id:backupId,fileName:`oneinfo-database-2026-11-11T00-00-00-000Z-${backupId}.dump`,createdAt:'2026-11-11T00:00:00.000Z',database:'browser_fixture',source:'Docker',bytes:backupBytes.length,sha256:require('node:crypto').createHash('sha256').update(backupBytes).digest('hex')};
@@ -108,7 +108,12 @@ try {
   socket.onmessage = async event => {
     const msg = JSON.parse(event.data);
     if (msg.id) { const pending = waiting.get(msg.id); waiting.delete(msg.id); if (msg.error) pending.reject(new Error(JSON.stringify(msg.error))); else pending.resolve(msg.result); }
-    if (msg.method === 'Runtime.exceptionThrown') browserErrors.push(msg.params.exceptionDetails.text);
+    if (msg.method === 'Runtime.exceptionThrown') {
+      const { text, exception, url, lineNumber } = msg.params.exceptionDetails;
+      const detail = [exception?.description ?? text, url && `${url}:${lineNumber + 1}`].filter(Boolean).join(' · ');
+      browserErrors.push(detail);
+      console.error('Browser exception:', detail);
+    }
     if (msg.method === 'Fetch.requestPaused') {
       const paused = msg.params;
       try {
@@ -117,7 +122,9 @@ try {
         if(url.pathname==='/api/v1/company/public/127.0.0.1')url.pathname='/api/v1/company/public/team-ui.example';
         const contactShare=paused.request.method==='POST'&&url.pathname.endsWith('/contact-leads');
         if(contactShare)contactAttempts.push(JSON.parse(paused.request.postData));
-        const failed=(contactShare&&contactFailure==='before-save')||(failProfileSave&&url.pathname==='/api/v1/profiles'&&paused.request.method==='POST')||(failOverview&&url.pathname==='/api/v1/admin/overview');
+        const inventoryRead = paused.request.method === 'GET' && url.pathname === '/api/v1/admin/cards';
+        if (delayInventory && inventoryRead) await delay(1000);
+        const failed=(contactShare&&contactFailure==='before-save')||(failProfileSave&&url.pathname==='/api/v1/profiles'&&paused.request.method==='POST')||(failInventory&&inventoryRead);
         let backupResponse;
         if(url.pathname==='/api/v1/production/backups'){
           if(paused.request.method==='POST'&&backupFailure)backupResponse={statusCode:503,headers:{'content-type':'application/json'},body:JSON.stringify({message:'Backup tools unavailable; previous backups retained.'})};
@@ -189,7 +196,7 @@ try {
         await set('.production-controls select','');await fill('Search cards','');
         await evaluate(`document.querySelector('.production-lookup').open=true`);await fill('QR link or card code',card.canonicalUrl.replace(/\?source=nfc$/,'?source=qr'));await click('Find card');await until(`document.querySelector('.lookup-result-row')?.textContent.includes(${JSON.stringify(card.publicSlug)})`);
         adminReads.length=0;await evaluate(`document.querySelector('.header-tools button').click()`);await delay(600);
-        assert.ok(adminReads.includes('/api/v1/admin/cards'));assert.ok(!adminReads.includes('/api/v1/admin/batches')&&!adminReads.includes('/api/v1/admin/stations')&&!adminReads.includes('/api/v1/admin/audit-logs'));
+        assert.deepEqual([...new Set(adminReads)], ['/api/v1/admin/cards']);
         console.log('Inventory search/status/QR lookup, order-code guidance and scoped refresh PASS');
       }
       if(width===1440&&label==='Production batches'){
@@ -281,7 +288,23 @@ try {
 
       }
     }
-    if(width===1440){await evaluate(`location.hash='cards'`);await until(`document.querySelector('.workspace-header h1')?.textContent==='Cards & inventory'`);await reload();await until(`document.querySelector('.workspace-header h1')?.textContent==='Cards & inventory'`);failOverview=true;await evaluate(`document.querySelector('.header-tools button').click()`);await until(`!!document.querySelector('.workspace-error')`);failOverview=false;await click('Retry connection');await until(`!document.querySelector('.workspace-error')`);}
+    if(width===1440){
+      await evaluate(`location.hash='cards'`);
+      await until(`document.querySelector('.workspace-header h1')?.textContent==='Cards & inventory'`);
+      delayInventory=true;
+      await reload();
+      await until(`document.querySelector('.admin-loading')?.textContent.includes('Loading cards & inventory')`);
+      assert.equal(await evaluate(`!!document.querySelector('.table-panel')`),false);
+      await until(`!!document.querySelector('.table-panel') && !document.querySelector('.admin-loading')`);
+      delayInventory=false;
+      failInventory=true;
+      await click('Refresh');
+      await until(`!!document.querySelector('.workspace-error')`);
+      assert.equal(await evaluate(`!!document.querySelector('.table-panel')`),true);
+      failInventory=false;
+      await click('Retry connection');
+      await until(`!document.querySelector('.workspace-error')`);
+    }
     await command('Page.navigate',{url:'http://127.0.0.1:5173/'});await until(`!!document.querySelector('.workspace-nav')`);await delay(250);
     await until(`!![...document.querySelectorAll('.batch-toolbar select option')].find(o=>o.value===${JSON.stringify(batch.id)})`);
     await set('.batch-toolbar select',batch.id);await until(`!!document.querySelector('.selected-production-card')`);

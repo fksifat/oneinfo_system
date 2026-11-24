@@ -1,6 +1,7 @@
 import { resolveProductImageUrl, type OrderDesignFile } from "@oneinfo/contracts";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:3001";
+export const ADMIN_READ_TIMEOUT = 12_000;
 let renewal: Promise<string> | undefined;
 
 export async function api<T>(path: string, token?: string, init: RequestInit = {}, retry = true): Promise<T> {

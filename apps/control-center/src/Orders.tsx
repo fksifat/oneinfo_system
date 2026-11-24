@@ -2,7 +2,8 @@ import { OrderPrint } from "./OrderPrint.js";
 import { OrderPacking } from "./OrderPacking.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckoutWalletsSchema, walletPaymentMethods, paymentMethodLabels, CodAdvanceSchema, shippingZoneLabels, type CheckoutWallets, type AdminOrderSearch, type OrderReceipt, type OrderDesignFile, type ShippingRates, type ShippingZone, type StoreCoupon, type StoreOrder } from "@oneinfo/contracts";
-import { api, downloadOrderDesign, productMediaUrl } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api, downloadOrderDesign, productMediaUrl } from "./api.js";
+import { AdminLoading } from "./AdminLoading.js";
 import { downloadOrderEps } from "./eps-generator.js";
 import { AdminCardPreview } from "./AdminCardPreview.js";
 
@@ -22,6 +23,7 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
   const requestedOrder = params.get("order");
   const requestedTask = params.get("task");
   const settingsDialog = useRef<HTMLDialogElement>(null);
+  const settingsToken = useRef<string | undefined>(undefined);
   const orderDialog = useRef<HTMLDialogElement>(null);
   const deepLinkOpened = useRef<string | null>(null);
   const listVersion = useRef(0);
@@ -47,7 +49,7 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
   const [savingPayment, setSavingPayment] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState<string>();
   const [delivering, setDelivering] = useState<string>();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState<AdminOrderSearch>(() => requestedOrder ? { query: requestedOrder } : {});
   const activeFilters = useRef(filters);
   const [saving, setSaving] = useState(false);
@@ -71,10 +73,11 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
 
   function readOrders(filters: AdminOrderSearch, beforeId?: string) {
     type Page = { items: StoreOrder[]; hasMore: boolean; supportsSearch?: boolean };
+    const signal = AbortSignal.timeout(ADMIN_READ_TIMEOUT);
     if (filters.query || filters.payment || filters.delivery) {
-      return api<Page>(`${path}/admin`, token, { method: "POST", body: JSON.stringify({ ...filters, beforeId }) });
+      return api<Page>(`${path}/admin`, token, { method: "POST", body: JSON.stringify({ ...filters, beforeId }), signal });
     }
-    return api<Page>(`${path}/admin${beforeId ? `?beforeId=${encodeURIComponent(beforeId)}` : ""}`, token);
+    return api<Page>(`${path}/admin${beforeId ? `?beforeId=${encodeURIComponent(beforeId)}` : ""}`, token, { signal });
   }
 
   async function loadOrders(beforeId?: string, applied = filters) {
@@ -114,9 +117,11 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
   }
 
   useEffect(() => {
+    if (!settingsOpen || settingsToken.current === token) return;
+    settingsToken.current = token;
     void loadRates();
     void loadCoupons();
-  }, [token]);
+  }, [settingsOpen, token]);
   useEffect(() => {
     if (!settingsOpen) return;
     let current = true;
@@ -417,9 +422,9 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
       )}
 
       {orderError && <p className="store-order-notice is-error" role="alert">{orderError}</p>}
-      {!displayedItems.length && !orderError && (
-        <p className="empty" role="status">{loading ? "Loading orders…" : filtered ? "No orders match these filters." : showCustomOnly ? "No custom orders on this page." : "No orders received yet."}</p>
-      )}
+      {!displayedItems.length && !orderError && (loading && !items.length ? <AdminLoading label="Loading orders…" /> : (
+        <p className="empty" role="status">{filtered ? "No orders match these filters." : showCustomOnly ? "No custom orders on this page." : "No orders received yet."}</p>
+      ))}
 
       {displayedItems.length > 0 && (
         <div className="orders-table-wrap">

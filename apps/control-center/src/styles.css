@@ -103,9 +103,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .sidebar nav button.active .nav-icon { color: var(--lime); }
 .sidebar nav button:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .sidebar-foot { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid rgba(255,255,255,.07); display: flex; gap: 10px; align-items: center; }
-.health-dot { width: 9px; height: 9px; border-radius: 50%; background: #50bb81; box-shadow: 0 0 0 4px rgba(80,187,129,.2); animation: livePulse 2.4s infinite; }
-.health-dot.offline { background: #e59478; box-shadow: none; animation: none; }
-@keyframes livePulse { 0%, 100% { box-shadow: 0 0 0 3px rgba(80,187,129,.25); } 50% { box-shadow: 0 0 0 7px rgba(80,187,129,.05); } }
+.health-dot { width: 9px; height: 9px; border-radius: 50%; background: #829ca9; }
+.health-dot.online { background: #50bb81; box-shadow: 0 0 0 4px rgba(80,187,129,.2); }
+.health-dot.offline { background: #e59478; }
 .sidebar-foot div { display: grid; gap: 2px; }
 .sidebar-foot strong { font-size: .74rem; font-weight: 700; }
 .sidebar-foot small { color: #8fb2c4; font-size: .66rem; }
@@ -124,6 +124,40 @@ button:disabled { opacity: .55; cursor: wait; }
 .status-bar > span { width: 7px; height: 7px; border-radius: 50%; background: #50bb81; }
 .status-bar > span.working { background: #e9ad55; animation: pulse 1s infinite; }
 .workspace-error { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:16px; margin-bottom:20px; border:1px solid #ebc7bf; border-radius:10px; background:#fff2ee; color:#8d352a; overflow-wrap:anywhere; }
+.admin-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: .875rem;
+}
+.admin-loading-track {
+  flex: 0 0 32px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+}
+.admin-loading-track::before {
+  display: block;
+  width: 50%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--interactive);
+  content: "";
+  animation: admin-loading-enter 850ms ease-out both;
+}
+@keyframes admin-loading-enter {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .admin-loading-track::before { animation: none; }
+}
 
 .metric-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
 .metric { min-height: 165px; padding: 22px 24px; border: 1px solid var(--border); border-radius: 14px; background: white; display: flex; flex-direction: column; justify-content: space-between; box-shadow: var(--shadow-card); transition: transform var(--dur-normal) var(--ease-premium), box-shadow var(--dur-normal) var(--ease-premium), border-color var(--dur-fast) var(--ease-standard); }
@@ -4675,14 +4709,9 @@ button.submit-lead-btn:disabled {
 .pipeline-arrow svg {
   width: 14px;
   height: 14px;
-  animation: adminArrowSlide 1.5s ease-in-out infinite;
 }
 .pipeline-arrow.is-done, .pipeline-arrow.is-active {
   color: #173d45;
-}
-@keyframes adminArrowSlide {
-  0%, 100% { transform: translateX(-1px); opacity: .7; }
-  50% { transform: translateX(2px); opacity: 1; }
 }
 
 /* Admin Tracking Hub view */
@@ -4823,7 +4852,7 @@ button.submit-lead-btn:disabled {
 /* Operational Queues - Needs Attention */
 .attention-panel { overflow: hidden; margin-bottom: 20px; }
 .panel-eyebrow-row { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.live-pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2); animation: livePulse 2s infinite; }
+.live-pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2); }
 .attention-summary-badge { display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 100px; background: #eef4f7; color: var(--ink); border: 1px solid var(--border); font-size: .78rem; }
 .attention-summary-badge strong { font-size: .95rem; font-variant-numeric: tabular-nums; font-weight: 850; color: var(--interactive); }
 .attention-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; padding: 18px 24px 24px; }

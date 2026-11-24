@@ -1,7 +1,8 @@
 import { orderLink } from "./admin-links.js";
 import { useEffect, useState, useDeferredValue } from "react";
 import type { StoreOrder, OrderReceipt } from "@oneinfo/contracts";
-import { api } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api } from "./api.js";
+import { AdminLoading } from "./AdminLoading.js";
 import { OrderTrackingPipeline } from "./OrderTrackingPipeline.js";
 
 const path = "/api/v1/orders";
@@ -26,7 +27,7 @@ export function AdminTrackingHub({ token }: { token: string }) {
   async function load() {
     setLoading(true);
     try {
-      const result = await api<{ items: StoreOrder[] }>(`${path}/admin`, token);
+      const result = await api<{ items: StoreOrder[] }>(`${path}/admin`, token, { signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT) });
       setOrders(result.items);
       setError("");
       if (!selectedOrder && result.items.length) {
@@ -110,9 +111,9 @@ export function AdminTrackingHub({ token }: { token: string }) {
       {error && <p className="store-order-notice is-error" role="alert">{error}</p>}
 
       {loading && !orders.length ? (
-        <p className="empty">Loading card pipeline…</p>
+        <AdminLoading label="Loading card pipeline…" />
       ) : !filtered.length ? (
-        <p className="empty">No matching orders found.</p>
+        !error && <p className="empty">No matching orders found.</p>
       ) : (
         <div className="admin-tracking-grid">
           <aside className="tracking-order-list" aria-label="Orders list">

@@ -1,6 +1,7 @@
 import { AccountAccess, AccountSettings } from "./AccountAccess.js";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api } from "./api.js";
+import { ADMIN_READ_TIMEOUT, api } from "./api.js";
+import { AdminLoading } from "./AdminLoading.js";
 import { customerApi } from "./customer-api.js";
 import { LeadInbox, ProfileAnalytics } from "./CardPortal.js";
 import { ProfileView, type PublicProfileData } from "./ProfileView.js";
@@ -893,10 +894,19 @@ function EmployeeEditor({ secret }: { secret: string }) {
 export function TeamAdmin({ token }: { token: string }) {
   const [items, setItems] = useState<{ id: string; name: string; ownerEmail: string; domain: string | null }[]>([]);
   const [message, setMessage] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const path = "/api/v1/company/admin";
-  const read = () => api<{ items: typeof items }>(path, token).then(result => setItems(result.items));
-  useEffect(() => { void read().catch(error => setMessage(messageFor(error))); }, [token]);
+  async function read() {
+    const result = await api<{ items: typeof items }>(path, token, { signal: AbortSignal.timeout(ADMIN_READ_TIMEOUT) });
+    setItems(result.items);
+    setLoaded(true);
+  }
+  function refreshWorkspaces() {
+    setMessage("");
+    void read().catch(error => setMessage(messageFor(error)));
+  }
+  useEffect(refreshWorkspaces, [token]);
   async function submit(event: FormEvent<HTMLFormElement>, route: string, method: string, field?: "domain" | "cardSlug") {
     event.preventDefault();
     const form = event.currentTarget, input = values(form);
@@ -967,10 +977,11 @@ export function TeamAdmin({ token }: { token: string }) {
       <div className="registered-workspaces-section">
         <div className="workspaces-section-header">
           <h3>Registered workspaces</h3>
-          <span className="workspaces-count-badge">{items.length} organizations</span>
+          {loaded && <span className="workspaces-count-badge">{items.length} organizations</span>}
+          <button type="button" className="quiet" disabled={busy} onClick={refreshWorkspaces}>Refresh workspaces</button>
         </div>
 
-        {items.length === 0 ? (
+        {!loaded ? !message && <AdminLoading label="Loading company workspaces…" /> : items.length === 0 ? (
           <p className="workspaces-empty-text">No company workspaces registered yet. Create the first organization above.</p>
         ) : (
           <div className="team-cards-grid">
