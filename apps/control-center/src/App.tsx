@@ -531,13 +531,11 @@ export function App() {
                   <table aria-label="Client profiles">
                     <thead><tr>
                       <th scope="col">Client</th>
-                      <th scope="col" className="client-profile-cover-col">Cover</th>
                       <th scope="col" className="client-profile-slug-col">Profile link</th>
                       <th scope="col">Status</th>
                       <th scope="col">Actions</th>
                     </tr></thead>
                     <tbody>{filteredProfiles.map(profile => {
-                      const cover = profile.modeContent?.coverUrl;
                       const description = [profile.headline, profile.company].filter(Boolean).join(" · ") || profile.bio;
                       const slug = profile.handle || profile.publicSlug;
                       return (
@@ -554,9 +552,6 @@ export function App() {
                               </div>
                             </div>
                           </th>
-                          <td className="client-profile-cover-col">
-                            {cover ? <div className="client-profile-cover"><ProfileMediaImage key={cover} src={cover} /></div> : <span className="client-profile-empty" aria-label="No cover">—</span>}
-                          </td>
                           <td className="client-profile-slug-col"><code title={slug}>{slug}</code></td>
                           <td><span className={"table-status-pill " + (profile.published ? "is-good" : "is-warn")}>
                             <span className="status-dot" />{profile.published ? "Published" : profile.temporary ? "Temporary" : "Draft"}
