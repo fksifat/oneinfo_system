@@ -15,6 +15,13 @@
 .invoice-number time, .invoice-number span, .invoice-reference dt, .invoice-table small, .invoice-code span { color: #51635b; font-weight: 400; }
 .invoice-reference { display: flex; flex-wrap: wrap; gap: 10px 24px; justify-content: space-between; margin: 20px 0; padding-top: 12px; border-top: 1px solid #dce4df; font-size: 13px; overflow-wrap: anywhere; }
 .invoice-reference dd { margin: 2px 0 0; font-weight: 600; }
+.invoice-customer { margin: 0 0 20px; padding-block: 12px; border-block: 1px solid #dce4df; }
+.invoice-customer h2 { margin: 0 0 10px; color: #173a34; font-size: 15px; }
+.invoice-customer dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; margin: 0; font-size: 13px; }
+.invoice-customer dt { color: #51635b; }
+.invoice-customer dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.invoice-customer-address { grid-column: 1 / -1; }
+.invoice-customer-address dd { white-space: pre-line; }
 .invoice-cancelled { padding: 8px 12px; border: 1px solid #c9837b; color: #7f1d1d; }
 .invoice-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .invoice-table th, .invoice-table td { padding: 10px 6px; border-bottom: 1px solid #dce4df; text-align: right; }
@@ -52,6 +59,7 @@
 @media screen and (max-width: 480px) {
   #invoice-portal { padding-inline: 12px; }
   .invoice-card { padding: 16px 12px; }
+  .invoice-customer dl { grid-template-columns: minmax(0, 1fr); }
   .invoice-table { font-size: 12px; }
   .invoice-summary { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .invoice-totals { grid-column: 1; max-width: none; }
@@ -61,7 +69,7 @@
   body:has(.invoice-card):not(:has(#invoice-portal[hidden])) { background: white; color: black; }
   body:has(#invoice-portal:not([hidden])) > :not(main), .invoice-actions { display: none !important; }
   #invoice-portal:not([hidden]), .invoice-card { min-height: auto; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: white; }
-  .invoice-header, .invoice-table tr, .invoice-summary, .invoice-code, .invoice-warranty { break-inside: avoid; }
+  .invoice-header, .invoice-customer, .invoice-table tr, .invoice-summary, .invoice-code, .invoice-warranty { break-inside: avoid; }
   .invoice-activation header, .invoice-warranties h2 { break-after: avoid; }
   .invoice-table thead, .invoice-activation { background: white; }
   .invoice-code code { font-size: 20pt; }
