@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ShareContactSchema, type ProfileModesSchema } from "@oneinfo/contracts";
 import type { z } from "zod";
-import { PRESET_PLATFORMS, savedLinkPlatform, type EditableProfileLink } from "./profile-links.js";
+import { PRESET_PLATFORMS, findPlatformByLabel, savedLinkPlatform, type EditableProfileLink } from "./profile-links.js";
 import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
 
 export interface PublicProfileData {
@@ -468,9 +468,7 @@ export function SocialBrandIcon({ kind, url, label, size = 40 }: { kind: string;
 
 export function detectSocialBrand(url: string, label: string, platform?: EditableProfileLink["platform"]): { name: string; kind: string } {
   if (platform) return { name: label, kind: platform };
-  const normalizedLabel = label.trim().toLowerCase();
-  const selected = PRESET_PLATFORMS.find(p =>
-    [p.id, p.label.toLowerCase(), p.shortLabel.toLowerCase()].includes(normalizedLabel));
+  const selected = findPlatformByLabel(label);
   if (selected) return { name: label, kind: selected.id };
   let hostname = "";
   let pathname = "";
@@ -500,6 +498,17 @@ export function detectSocialBrand(url: string, label: string, platform?: Editabl
   if (isDomain("medium.com", "substack.com") || target.includes("medium") || target.includes("substack") || target.includes("blog") || target.includes("article") || target.includes("news") || target.includes("resume") || target.includes("cv")) return { name: label || "Blog / Articles", kind: "document" };
   if (isDomain("spotify.com", "soundcloud.com") || target.includes("spotify") || target.includes("soundcloud") || target.includes("music") || target.includes("podcast")) return { name: label || "Music", kind: "music" };
   return { name: label || "Website", kind: "globe" };
+}
+
+export function restoreStoredLinkPlatform(
+  link: Pick<EditableProfileLink, "id" | "label" | "url">,
+  choices: NonNullable<PublicProfileData["profile"]["modeContent"]>["linkPlatforms"],
+) {
+  const saved = savedLinkPlatform(link, choices) ?? findPlatformByLabel(link.label)?.id;
+  if (saved) return saved;
+  // Recover legacy choices from the URL hostname, without assigning generic links a platform.
+  const { kind } = detectSocialBrand(link.url, "");
+  return PRESET_PLATFORMS.find(p => p.id === kind && p.id !== "globe")?.id;
 }
 
 export function ProfileView({
