@@ -182,6 +182,11 @@ export const profileModes = ["BUSINESS", "EVENT", "PORTFOLIO"] as const;
 export { contactVcard } from "./contact.js";
 export const profileSources = ["NFC", "QR", "DIRECT"] as const;
 export const ProfileModeContentSchema = z.object({ title: z.string().trim().max(120), description: z.string().trim().max(600) });
+export const ProfileLinkPlatformSchema = z.enum([
+  "facebook", "instagram", "linkedin", "youtube", "twitter", "tiktok", "telegram", "github",
+  "portfolio", "design", "shop", "calendar", "map", "globe",
+]);
+
 export const ProfileModesSchema = z.object({
   aboutSections: z.array(z.object({
     heading: z.string().trim().max(PROFILE_ABOUT_HEADING_MAX_LENGTH).default(""),
@@ -191,6 +196,10 @@ export const ProfileModesSchema = z.object({
   PORTFOLIO: ProfileModeContentSchema.optional(),
   websiteLabel: z.string().trim().max(60).optional(),
   websiteSortOrder: z.number().int().min(0).max(12).optional(),
+  linkPlatforms: z.array(z.object({
+    linkId: z.uuid(),
+    platform: ProfileLinkPlatformSchema,
+  })).max(12).optional(),
   whatsapp: z.string().trim().max(40).optional(),
   whatsappSameAsPhone: z.boolean().optional(),
   mapUrl: z.string().trim().max(500).optional(),
@@ -198,6 +207,7 @@ export const ProfileModesSchema = z.object({
   coverUrl: z.union([HttpUrlSchema, z.literal("")]).optional(),
 });
 export const CustomerProfileSchema = CreateProfileSchema.omit({ publicSlug: true, published: true }).extend({
+  links: z.array(ProfileLinkSchema.extend({ platform: ProfileLinkPlatformSchema.optional() })).max(12).default([]),
   bio: z.string().max(PROFILE_BIO_MAX_LENGTH).default(""),
   profileMode: z.enum(profileModes).default("BUSINESS"), modeContent: ProfileModesSchema.default({}),
 });

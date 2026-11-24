@@ -8187,13 +8187,17 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
   transform: translateY(-1px);
 }
 
-/* Social & Other Links Header */
+/* Social & Other Links */
+.card-portal fieldset.studio-social-fieldset {
+  gap: 10px;
+}
+
+
 .studio-links-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
   flex-wrap: wrap;
 }
 
@@ -8275,14 +8279,12 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 /* Table header for links list on desktop */
 .studio-links-table-header {
   display: grid;
-  grid-template-columns: minmax(125px, 145px) minmax(95px, 115px) minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(150px, 170px) minmax(100px, 115px) minmax(0, 1fr) 44px;
   gap: 10px;
-  padding: 0 12px 6px 12px;
-  font-size: 0.72rem;
+  padding: 2px 13px 0;
+  font-size: 0.78rem;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #64748b;
+  color: #9aadc0;
   align-items: center;
 }
 
@@ -8306,16 +8308,19 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 /* Link Card Item - 4 items in 1 single sleek row */
 .studio-link-item {
   display: grid;
-  grid-template-columns: minmax(125px, 145px) minmax(95px, 115px) minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(150px, 170px) minmax(100px, 115px) minmax(0, 1fr) 44px;
   align-items: center;
   gap: 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 14px;
   padding: 8px 12px;
   background: rgba(255, 255, 255, 0.03);
-  margin-bottom: 10px;
-  transition: all 0.2s ease;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
   position: relative;
+}
+
+.studio-link-item:has(.studio-platform-popover) {
+  z-index: 2;
 }
 
 .studio-link-item:hover {
@@ -8334,6 +8339,10 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
   font-weight: 700;
 }
 
+.studio-link-item > * {
+  min-width: 0;
+}
+
 .studio-link-item .studio-platform-picker {
   position: relative;
   width: 100%;
@@ -8342,7 +8351,7 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 }
 
 .studio-link-item .studio-platform-trigger {
-  min-height: 40px !important;
+  min-height: 44px !important;
   padding: 6px 10px !important;
   font-size: 0.85rem !important;
   gap: 7px !important;
@@ -8353,7 +8362,7 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 }
 
 .studio-link-field input {
-  min-height: 40px !important;
+  min-height: 44px !important;
   padding: 8px 12px !important;
   font-size: 0.85rem !important;
   margin: 0 !important;
@@ -8364,9 +8373,9 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px !important;
-  height: 38px !important;
-  min-height: 38px !important;
+  width: 44px !important;
+  height: 44px !important;
+  min-height: 44px !important;
   padding: 0 !important;
   border: 1px solid rgba(239, 68, 68, 0.22) !important;
   border-radius: 10px !important;
@@ -8386,16 +8395,12 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 }
 
 @media (max-width: 680px) {
-  .studio-social-fieldset .studio-links-header {
-    margin-bottom: 0;
-  }
-
   .studio-links-header .studio-card-helper {
     display: none;
   }
 
   .studio-link-item {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr) 44px;
+    grid-template-columns: minmax(0, 1fr) 44px;
     align-items: end;
     gap: 6px 8px;
     padding: 6px 8px;
@@ -8433,16 +8438,25 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
     font-size: 1rem !important;
   }
 
+  .studio-link-item .studio-platform-picker,
+  .studio-website-kind {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
   .studio-link-label-col {
-    grid-column: span 2;
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
   .studio-link-url-col {
-    grid-column: span 2;
+    grid-column: 1 / -1;
+    grid-row: 3;
   }
 
-  .studio-link-item:has(.studio-platform-popover) {
-    z-index: 1;
+  .studio-link-item .studio-btn-remove {
+    grid-column: 2;
+    grid-row: 1;
   }
 
   .studio-link-item .studio-platform-popover {
@@ -8518,9 +8532,10 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 .platform-trigger-name {
   flex: 1;
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 .platform-trigger-arrow {
@@ -8649,25 +8664,13 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
 
 .popover-item-label {
   flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .popover-item-check {
   color: #dfb877;
   flex-shrink: 0;
-}
-
-.studio-platform-native-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
 }
 
 .studio-btn-remove {
@@ -8773,6 +8776,19 @@ a.company-stat-cell:hover span, a.company-stat-cell:focus-visible span { text-de
   line-height: 1.4;
   flex: 1;
   min-width: 180px;
+}
+
+.studio-save-error.studio-preview-error {
+  position: fixed;
+  z-index: 1001;
+  inset-inline: 16px;
+  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  margin-inline: auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #281b24;
 }
 
 .studio-save-error {

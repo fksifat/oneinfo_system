@@ -653,7 +653,7 @@ test("recover account password screen matches luxury portal auth design and omit
 
 test("customer profile social links omit box background, render authentic brand icons, allow custom website label, and themes are cohesive", () => {
   const profileViewSrc = readFileSync("apps/control-center/src/ProfileView.tsx", "utf8");
-  assert.match(profileViewSrc, /websiteLabel = profile\.modeContent\?\.websiteLabel\?\.trim\(\) \|\| "Official Website"/);
+  assert.match(profileViewSrc, /websiteLabel = profile\.modeContent\?\.websiteLabel\?\.trim\(\) \?\? ""/);
   assert.match(profileViewSrc, /#25D366/); // WhatsApp official color
   assert.match(profileViewSrc, /#1877F2/); // Facebook official color
   assert.match(profileViewSrc, /igIconGrad/); // Instagram official gradient
@@ -663,7 +663,7 @@ test("customer profile social links omit box background, render authentic brand 
 
   const cardPortalSrc = readFileSync("apps/control-center/src/CardPortal.tsx", "utf8");
   assert.match(cardPortalSrc, /PRESET_PLATFORMS/);
-  assert.match(cardPortalSrc, /Website \/ Other/);
+  assert.match(readFileSync("apps/control-center/src/profile-links.ts", "utf8"), /Website \/ Other/);
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");
   assert.match(stylesCss, /\.social-card-icon\s*\{[^}]*background:\s*transparent !important/);
@@ -681,7 +681,7 @@ test("customer profile simplifies Save Contact button, makes share button compac
   assert.doesNotMatch(profileViewSrc, /Save to Contacts/);
 
   // WhatsApp excluded from social & web links grid
-  assert.match(profileViewSrc, /socialLinks\s*\.filter\(\(link\)\s*=>\s*detectSocialBrand\(link\.url,\s*link\.label\)\.kind\s*!==\s*"whatsapp"\)/);
+  assert.match(profileViewSrc, /socialLinks\s*\.filter\(link\s*=>\s*brandForLink\(link\)\.kind\s*!==\s*"whatsapp"\)/);
 
   // Authentic brand vector paths
   assert.match(profileViewSrc, /M20\.447 20\.452h-3\.554v-5\.569/); // Official LinkedIn path
@@ -754,17 +754,18 @@ test("profile editor supports WhatsApp number toggle: asks if same as phone, syn
 
 test("platform picker removes WhatsApp from presets, uses real SVGs, cleans link formatting, and fixes popover overflow", () => {
   const cardPortalSrc = readFileSync("apps/control-center/src/CardPortal.tsx", "utf8");
+  const profileLinksSrc = readFileSync("apps/control-center/src/profile-links.ts", "utf8");
   // WhatsApp is omitted from PRESET_PLATFORMS
-  assert.doesNotMatch(cardPortalSrc, /\{\s*id:\s*"whatsapp",\s*label:\s*"WhatsApp"/);
-  assert.match(cardPortalSrc, /\{\s*id:\s*"facebook",\s*label:\s*"Facebook"/);
-  assert.match(cardPortalSrc, /\{\s*id:\s*"instagram",\s*label:\s*"Instagram"/);
+  assert.doesNotMatch(profileLinksSrc, /\{\s*id:\s*"whatsapp",\s*label:\s*"WhatsApp"/);
+  assert.match(profileLinksSrc, /id: "facebook"/);
+  assert.match(profileLinksSrc, /id: "instagram"/);
 
-  // Link sanitizer strips empty links so safeParse does not throw
+  // Saving validates completed links rather than silently dropping invalid rows.
   assert.match(cardPortalSrc, /sanitizedLinks/);
-  assert.match(cardPortalSrc, /filter\(link => Boolean\(link\.label && link\.url && \/\^https\?:/);
+  assert.match(cardPortalSrc, /prepareProfileLinks\(profile\.links\)/);
 
   // Size props are passed to SocialBrandIcon
-  assert.match(cardPortalSrc, /SocialBrandIcon kind=\{brand\.kind\} size=\{22\}/);
+  assert.match(cardPortalSrc, /SocialBrandIcon kind=\{platform\.id\} size=\{22\}/);
   assert.match(cardPortalSrc, /SocialBrandIcon kind=\{p\.id\} size=\{20\}/);
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");
@@ -846,14 +847,14 @@ test("social links editor uses a desktop table and compact mobile rows", () => {
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");
   assert.match(stylesCss, /\.studio-links-table-header\s*\{[^}]*grid-template-columns/);
-  assert.match(stylesCss, /\.studio-link-item\s*\{[^}]*grid-template-columns:\s*minmax\(125px/);
+  assert.match(stylesCss, /\.studio-link-item\s*\{[^}]*grid-template-columns:\s*minmax\(150px/);
   assert.match(stylesCss, /\.studio-card-legend/);
   assert.match(stylesCss, /\.studio-legend-icon/);
   assert.match(stylesCss, /\.studio-field-label-row\s*\{[^}]*min-height:\s*26px/);
-  assert.match(stylesCss, /\.studio-link-item \.studio-btn-remove\s*\{[^}]*width:\s*38px/);
-  assert.match(stylesCss, /\.studio-link-item\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*[\d.]+fr\)\s+minmax\(0,\s*[\d.]+fr\)\s+44px/);
-  assert.match(stylesCss, /\.studio-link-label-col\s*\{\s*grid-column:\s*span 2/);
-  assert.match(stylesCss, /\.studio-link-url-col\s*\{\s*grid-column:\s*span 2/);
+  assert.match(stylesCss, /\.studio-link-item \.studio-btn-remove\s*\{[^}]*width:\s*44px/);
+  assert.match(stylesCss, /\.studio-link-item\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+44px/);
+  assert.match(stylesCss, /\.studio-link-label-col\s*\{\s*grid-column:\s*1 \/ -1/);
+  assert.match(stylesCss, /\.studio-link-url-col\s*\{\s*grid-column:\s*1 \/ -1/);
 });
 
 test("profile saves paragraph breaks and saved website display order", () => {
