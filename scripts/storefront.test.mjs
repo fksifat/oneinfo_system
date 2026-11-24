@@ -978,7 +978,7 @@ test("profile themes include Royal Sapphire, Titanium Noir, and 10 diverse profe
   assert.match(stylesCss, /\.theme-banner-titanium\s*\{/);
   assert.match(stylesCss, /\.theme-banner-rose-gold\s*\{/);
   assert.match(stylesCss, /\.theme-banner-carbon\s*\{/);
-  assert.match(stylesCss, /\.tile-cover\.theme-ivory\s*\{/);
+  assert.match(stylesCss, /\.cover-editor-banner\.theme-ivory\s*\{/);
   assert.doesNotMatch(stylesCss, /^\.theme-ivory\s*\{[^}]*!important/m);
 });
 
