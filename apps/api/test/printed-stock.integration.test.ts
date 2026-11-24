@@ -745,8 +745,10 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
 
   it("creates one private temporary profile and reusable packing slip per ordered unit without binding physical stock", async () => {
     const card = await readyForClaim(), payload = orderPayload(3);
-    const placed = await request("/api/v1/orders", payload);
-    await request("/api/v1/orders", payload);
+    const order = { ...payload, customer: { ...payload.customer, note: "Private delivery note" },
+      deliveryAddress: { ...payload.deliveryAddress, postalCode: "1205" } };
+    const placed = await request("/api/v1/orders", order);
+    await request("/api/v1/orders", order);
     expect(placed.activationMethod).toBe("ORDER_SECRET");
     expect(await client.db.select().from(schema.customerProfiles)).toHaveLength(3);
     expect((await client.db.select().from(schema.customerProfiles)).every(p => !p.published && !p.email && !p.phone)).toBe(true);
@@ -770,8 +772,16 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     const tracking = await request("/api/v1/orders/tracking", { token: placed.trackingPath.split("#track/")[1] });
     expect(tracking).toMatchObject({ activationMethod: "ORDER_SECRET", packedAt: expect.any(String) });
     expect(JSON.stringify(tracking)).not.toContain(codes[0].secretCode);
-    const invoice = await request("/api/v1/orders/invoice", { token: placed.invoicePath.split("#invoice/")[1] });
-    expect(JSON.stringify(invoice)).not.toContain(codes[0].secretCode);
+    expect(tracking).not.toHaveProperty("customer");
+    expect(tracking).not.toHaveProperty("deliveryAddress");
+    const invoice = (token: string) => app.inject({ method: "POST", url: "/api/v1/orders/invoice", payload: { token } });
+    expect((await invoice(placed.id)).statusCode).toBe(404);
+    const valid = await invoice(placed.invoicePath.split("#invoice/")[1]);
+    expect(valid.statusCode, valid.body).toBe(200);
+    expect(valid.headers["cache-control"]).toBe("no-store");
+    expect(valid.json().customer).toEqual(payload.customer);
+    expect(valid.json().deliveryAddress).toEqual({ addressLine: payload.deliveryAddress.addressLine, district: payload.deliveryAddress.district, postalCode: "1205" });
+    expect(valid.body).not.toContain(codes[0].secretCode);
   });
 
   it("binds any ready card to its code's existing temporary profile and keeps multiple profiles independently editable", async () => {
@@ -1639,7 +1649,7 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
       expect(document.headers["cache-control"]).toBe("no-store");
       expect(document.json()).toMatchObject({ invoiceNumber: paid.invoiceNumber, subtotalMinor: 50000, shippingMinor: 6000, totalMinor: 56000,
         items: [{ name: "Test card", variantName: "Standard", quantity: 1, unitPriceMinor: 50000, warranty: "90 days" }] });
-      expect(document.body).not.toContain("buyer@example.com");
+      expect(document.json().customer).toEqual(payload.customer);
       expect(document.body).not.toContain("AUDITPAY01");
       expect(document.json()).not.toHaveProperty("paymentSenderNumber");
       const [stored] = await client.db.select().from(schema.storeOrders).where(eq(schema.storeOrders.id, paid.id));

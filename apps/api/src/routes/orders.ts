@@ -326,8 +326,10 @@ export const orderRoutes: FastifyPluginAsync = async app => {
       if (order?.invoiceNumber && !order.awaitingPayment) {
         const { invoiceNumber, status, createdAt, subtotalMinor, shippingMinor, discountMinor, totalMinor, paymentMethod, paymentAmountMinor, paymentStatus } = receipt(order);
         const warranties = await legacyProductWarranties(order.items);
+        const { name, email, phone } = order.customer;
+        const { addressLine, district, postalCode } = order.deliveryAddress;
         return { id, invoiceNumber, status, createdAt, subtotalMinor, shippingMinor, discountMinor, totalMinor, paymentMethod,
-          paymentAmountMinor, paymentStatus,
+          paymentAmountMinor, paymentStatus, customer: { name, email, phone }, deliveryAddress: { addressLine, district, postalCode },
           items: order.items.map(item => ({ name: item.name, variantName: item.variantName, quantity: item.quantity,
             unitPriceMinor: item.unitPriceMinor, warranty: orderLineWarranty(item, warranties) })) };
       }
