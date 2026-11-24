@@ -525,40 +525,50 @@ export function App() {
               </div>
             </div>
 
-            <div className="profile-grid">
-              {filteredProfiles.map(profile => {
-                const cover = profile.modeContent?.coverUrl;
-                const description = [profile.headline, profile.company].filter(Boolean).join(" · ") || profile.bio;
-                const slug = profile.handle || profile.publicSlug;
-                return (
-                  <article className="profile-tile" key={profile.id}>
-                    <div className={"tile-cover theme-" + profile.theme.toLowerCase()}>
-                      {cover && <ProfileMediaImage key={cover} src={cover} />}
-                    </div>
-                    <div className="tile-identity">
-                      <div className="tile-avatar" aria-hidden="true">
-                        {initials(profile.displayName)}
-                        {profile.avatarUrl && <ProfileMediaImage key={profile.avatarUrl} src={profile.avatarUrl} />}
-                      </div>
-                      <div className="tile-name">
-                        <h3 title={profile.displayName}>{profile.displayName}</h3>
-                        {description && <p title={description}>{description}</p>}
-                      </div>
-                      <span className={"table-status-pill " + (profile.published ? "is-good" : "is-warn")}>
-                        <span className="status-dot" />{profile.published ? "Published" : profile.temporary ? "Temporary" : "Draft"}
-                      </span>
-                    </div>
-                    <div className="tile-actions">
-                      <code className="profile-slug-tag" title={slug}>{slug}</code>
-                      <button type="button" onClick={() => void editProfile(profile)}>Edit</button>
-                      <a href={profile.handle ? "/" + profile.handle : "?profile=" + profile.publicSlug} target="_blank" rel="noreferrer">
-                        {profile.published ? "Open profile ↗" : "Preview ↗"}
-                      </a>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+            {filteredProfiles.length > 0 && (
+              <div className="panel table-panel client-profile-table">
+                <div className="data-table" role="region" aria-label="Client profiles table" tabIndex={0}>
+                  <table aria-label="Client profiles">
+                    <thead><tr>
+                      <th scope="col">Client</th>
+                      <th scope="col" className="client-profile-slug-col">Profile link</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Actions</th>
+                    </tr></thead>
+                    <tbody>{filteredProfiles.map(profile => {
+                      const description = [profile.headline, profile.company].filter(Boolean).join(" · ") || profile.bio;
+                      const slug = profile.handle || profile.publicSlug;
+                      return (
+                        <tr key={profile.id}>
+                          <th scope="row">
+                            <div className="client-profile-identity">
+                              <div className="client-profile-avatar" aria-hidden="true">
+                                {initials(profile.displayName)}
+                                {profile.avatarUrl && <ProfileMediaImage key={profile.avatarUrl} src={profile.avatarUrl} />}
+                              </div>
+                              <div className="client-profile-name">
+                                <strong>{profile.displayName}</strong>
+                                {description && <small title={description}>{description}</small>}
+                              </div>
+                            </div>
+                          </th>
+                          <td className="client-profile-slug-col"><code title={slug}>{slug}</code></td>
+                          <td><span className={"table-status-pill " + (profile.published ? "is-good" : "is-warn")}>
+                            <span className="status-dot" />{profile.published ? "Published" : profile.temporary ? "Temporary" : "Draft"}
+                          </span></td>
+                          <td><div className="client-profile-actions">
+                            <button type="button" onClick={() => void editProfile(profile)}>Edit</button>
+                            <a href={profile.handle ? "/" + profile.handle : "?profile=" + profile.publicSlug} target="_blank" rel="noreferrer">
+                              {profile.published ? "Open ↗" : "Preview ↗"}
+                            </a>
+                          </div></td>
+                        </tr>
+                      );
+                    })}</tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {filteredProfiles.length === 0 ? (
               <Empty
@@ -952,6 +962,7 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
   const [photoBusy, setPhotoBusy] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [previewOnMobile, setPreviewOnMobile] = useState(false);
+  const [showWebsiteRow, setShowWebsiteRow] = useState(() => Boolean(value.website.trim()));
   const mediaBusy = photoBusy || coverBusy;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -1008,6 +1019,7 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
               <label>Display name<input autoComplete="off" required minLength={2} maxLength={120} value={value.displayName} onChange={event => update("displayName", event.target.value)} /></label>
               <label>Headline / profession<input maxLength={160} value={value.headline} onChange={event => update("headline", event.target.value)} /></label>
               <label className="studio-col-span-2">Company<input maxLength={120} value={value.company} onChange={event => update("company", event.target.value)} /></label>
+              {!value.id && <label>Public slug<input required maxLength={64} value={value.publicSlug} onChange={event => update("publicSlug", event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>}
             </div>
           </fieldset>
 
@@ -1048,10 +1060,16 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
 
           <fieldset className="studio-card admin-studio-links">
             <legend>Social &amp; other links</legend>
-            <div className="studio-form-grid">
-              <label>Website label<input maxLength={60} value={value.modeContent?.websiteLabel ?? ""} onChange={event => updateMode({ websiteLabel: event.target.value })} /></label>
-              <label>Website URL<input type="url" maxLength={500} value={value.website} onChange={event => update("website", event.target.value)} /></label>
-            </div>
+            {showWebsiteRow && (
+              <div className="admin-studio-link" role="group" aria-label="Saved website">
+                <label>Label<input aria-label="Website label" maxLength={60} value={value.modeContent?.websiteLabel ?? ""} onChange={event => updateMode({ websiteLabel: event.target.value })} /></label>
+                <label>URL<input aria-label="Website URL" type="url" maxLength={500} value={value.website} onChange={event => update("website", event.target.value)} /></label>
+                <button className="studio-btn-remove" type="button" aria-label="Remove website" onClick={() => {
+                  setShowWebsiteRow(false);
+                  setValue(current => current ? { ...current, website: "", modeContent: { ...current.modeContent, websiteLabel: "" } } : null);
+                }}>×</button>
+              </div>
+            )}
             {value.links.map((link, index) => (
               <div className="admin-studio-link" key={link.id ?? index}>
                 <label>Label<input required={Boolean(link.url.trim())} aria-label={`Link ${index + 1} label`} maxLength={40} value={link.label} onChange={event => updateLink(index, { label: event.target.value })} /></label>
@@ -1064,16 +1082,9 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
 
           <fieldset className="studio-card">
             <legend>Card settings</legend>
-            <div className="studio-form-grid">
-              <label>Theme<select value={value.theme} onChange={event => update("theme", event.target.value as ProfileTheme)}>
-                {PROFILE_THEMES.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
-              </select></label>
-              <label>Public slug<input required readOnly={Boolean(value.id)} maxLength={64} value={value.publicSlug} onChange={event => update("publicSlug", event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} /></label>
-            </div>
-            <label className="admin-studio-check admin-studio-publish">
-              <input type="checkbox" disabled={value.temporary} checked={value.published} onChange={event => update("published", event.target.checked)} />
-              {value.temporary ? "The client publishes this profile during card activation." : "Publish profile"}
-            </label>
+            <label>Theme<select value={value.theme} onChange={event => update("theme", event.target.value as ProfileTheme)}>
+              {PROFILE_THEMES.map(theme => <option key={theme.id} value={theme.id}>{theme.name}</option>)}
+            </select></label>
           </fieldset>
 
           <div className="admin-studio-save">
