@@ -4,7 +4,8 @@ import {
   ActivateCardSchema, CustomerProfileSchema, HttpUrlSchema, PROFILE_BIO_MAX_LENGTH,
   PROFILE_ABOUT_HEADING_MAX_LENGTH, PROFILE_ABOUT_MAX_SECTIONS, type ContactLead,
 } from "@oneinfo/contracts";
-import { ProfileView, ProfileSkeleton, ShareContact, SocialBrandIcon, WhatsAppIcon, detectSocialBrand, type PublicProfileData } from "./ProfileView.js";
+import { ProfileView, ProfileSkeleton, ShareContact, SocialBrandIcon, WhatsAppIcon, type PublicProfileData } from "./ProfileView.js";
+import { PRESET_PLATFORMS, changeLinkPlatform, prepareProfileLinks, savedLinkPlatform, type EditableProfileLink } from "./profile-links.js";
 import { customerApi } from "./customer-api.js";
 import type { z } from "zod";
 
@@ -12,30 +13,13 @@ import { ProfilePhoto } from "./ProfilePhoto.js";
 import { CoverPhotoEditor } from "./CoverPhotoEditor.js";
 import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
 
-type Draft = z.infer<typeof CustomerProfileSchema>;
+type Draft = Omit<z.infer<typeof CustomerProfileSchema>, "links"> & { links: EditableProfileLink[] };
 type CardResponse = { status: "PROFILE"; canShareContact?: boolean | undefined; crmEnabled?: boolean | undefined; profile: PublicProfileData["profile"]; links: PublicProfileData["links"] } |
   { status: "ACTIVATION_REQUIRED"; activationMethod?: "SECRET" | "INVOICE" } | { status: "UNAVAILABLE" };
 const emptyProfile: Draft = { displayName: "", headline: "", company: "", bio: "", phone: "", email: "", website: "", avatarUrl: "", theme: "MIDNIGHT", links: [], profileMode: "BUSINESS", modeContent: {} };
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:3001";
 const isPreviewableLink = (link: Draft["links"][number]) =>
   Boolean(link.label.trim()) && HttpUrlSchema.safeParse(link.url.trim()).success;
-
-const PRESET_PLATFORMS = [
-  { id: "facebook", label: "Facebook", prefix: "https://facebook.com/", placeholder: "https://facebook.com/yourprofile" },
-  { id: "instagram", label: "Instagram", prefix: "https://instagram.com/", placeholder: "https://instagram.com/yourusername" },
-  { id: "linkedin", label: "LinkedIn", prefix: "https://linkedin.com/in/", placeholder: "https://linkedin.com/in/yourprofile" },
-  { id: "youtube", label: "YouTube", prefix: "https://youtube.com/@", placeholder: "https://youtube.com/@yourchannel" },
-  { id: "twitter", label: "X (Twitter)", prefix: "https://x.com/", placeholder: "https://x.com/yourhandle" },
-  { id: "tiktok", label: "TikTok", prefix: "https://tiktok.com/@", placeholder: "https://tiktok.com/@yourusername" },
-  { id: "telegram", label: "Telegram", prefix: "https://t.me/", placeholder: "https://t.me/yourusername" },
-  { id: "github", label: "GitHub", prefix: "https://github.com/", placeholder: "https://github.com/yourusername" },
-  { id: "portfolio", label: "Portfolio / Work", prefix: "https://", placeholder: "https://yourportfolio.com" },
-  { id: "design", label: "Design (Behance / Dribbble)", prefix: "https://behance.net/", placeholder: "https://behance.net/yourprofile" },
-  { id: "shop", label: "Store / Shop", prefix: "https://", placeholder: "https://yourstore.com" },
-  { id: "calendar", label: "Calendar / Meeting", prefix: "https://calendly.com/", placeholder: "https://calendly.com/yourlink" },
-  { id: "map", label: "Google Maps", prefix: "https://maps.google.com/?q=", placeholder: "https://maps.app.goo.gl/..." },
-  { id: "globe", label: "Website / Other", prefix: "https://", placeholder: "https://yourwebsite.com" },
-] as const;
 
 const PROFILE_THEMES = [
   {
@@ -412,6 +396,7 @@ export function CardPortal({
   const lastEditorTabRef = useRef<"edit" | "settings" | "contacts">("edit");
   const [contactsSubTab, setContactsSubTab] = useState<"inbox" | "analytics">("inbox");
   const [openPlatformIndex, setOpenPlatformIndex] = useState<number | null>(null);
+  const platformMenuRef = useRef<HTMLDivElement>(null);
   const [profile, setProfile] = useState<Draft>(emptyProfile);
   const [hasSavedWebsite, setHasSavedWebsite] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -448,6 +433,7 @@ export function CardPortal({
 
   useEffect(() => {
     if (openPlatformIndex === null) return;
+    platformMenuRef.current?.querySelector("button")?.focus({ preventScroll: true });
     const onDocClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       if (!target.closest(".studio-platform-picker")) {
@@ -459,29 +445,7 @@ export function CardPortal({
   }, [openPlatformIndex]);
 
   const handlePlatformChange = (index: number, targetKind: string) => {
-    const chosen = PRESET_PLATFORMS.find(p => p.id === targetKind);
-    if (!chosen) return;
-    const currentLink = profile.links[index];
-    if (!currentLink) return;
-    const currentUrl = currentLink.url.trim();
-
-    // Check if the current URL matched an old preset prefix
-    const oldMatchedPreset = PRESET_PLATFORMS.find(p => p.prefix && currentUrl.startsWith(p.prefix));
-    let nextUrl: string = chosen.prefix;
-    if (oldMatchedPreset && oldMatchedPreset.prefix && chosen.prefix !== "https://") {
-      const suffix = currentUrl.slice(oldMatchedPreset.prefix.length).trim();
-      nextUrl = suffix ? `${chosen.prefix}${suffix}` : chosen.prefix;
-    } else if (!currentUrl || currentUrl === "https://") {
-      nextUrl = chosen.prefix;
-    }
-
-    const isLabelDefault =
-      !currentLink.label.trim() ||
-      PRESET_PLATFORMS.some(p => p.label.toLowerCase() === currentLink.label.trim().toLowerCase() || p.id === currentLink.label.trim().toLowerCase()) ||
-      currentLink.label.toLowerCase() === "whatsapp";
-
-    const nextLabel = isLabelDefault ? (chosen.id === "globe" ? "Website" : chosen.label) : currentLink.label;
-    update("links", profile.links.map((item, i) => (i === index ? { ...item, label: nextLabel, url: nextUrl } : item)));
+    update("links", profile.links.map((link, i) => i === index ? changeLinkPlatform(link, targetKind) : link));
   };
   const clearClaim = () => { sessionStorage.removeItem(claimKey); setClaimToken(""); };
   const refresh = async () => {
@@ -535,7 +499,16 @@ export function CardPortal({
     const owner = await customerApi<{ email: string; profile: Draft; cards: { publicSlug: string }[] }>(claimToken ? "/me" : `/me?cardSlug=${encodeURIComponent(slug)}`, "GET", undefined, accessToken);
     if (!claimToken && !owner.cards.some(card => card.publicSlug === slug)) throw new Error("Your account does not own this card. Start activation to claim an unactivated card.");
     setHasSavedWebsite(Boolean(owner.profile.website));
-    setEmail(owner.email); setProfile({ ...emptyProfile, ...owner.profile }); navigate("details");
+    setEmail(owner.email);
+    setProfile({
+      ...emptyProfile,
+      ...owner.profile,
+      links: owner.profile.links.map(link => ({
+        ...link,
+        platform: savedLinkPlatform(link, owner.profile.modeContent?.linkPlatforms),
+      })),
+    });
+    navigate("details");
   }
   useEffect(() => {
     if (mode !== "loading-owner") return;
@@ -574,16 +547,7 @@ export function CardPortal({
   const executeSave = () => {
     if (isMediaBusy) return;
     void run(async () => {
-      // Clean and sanitize links: strip empty/unfilled links so they don't break validation
-      const sanitizedLinks = profile.links
-        .map((link, i) => ({
-          ...link,
-          label: link.label.trim(),
-          url: link.url.trim(),
-          sortOrder: i,
-          active: true,
-        }))
-        .filter(link => Boolean(link.label && link.url && /^https?:\/\//i.test(link.url)));
+      const sanitizedLinks = prepareProfileLinks(profile.links);
 
       const profileToSave = {
         ...profile,
@@ -591,6 +555,7 @@ export function CardPortal({
         modeContent: {
           ...profile.modeContent,
           websiteSortOrder: profile.website.trim() ? sanitizedLinks.filter(link => link.sortOrder < websitePosition).length : undefined,
+          linkPlatforms: undefined,
         },
         links: sanitizedLinks,
       };
@@ -836,7 +801,7 @@ export function CardPortal({
         websiteSortOrder: profile.links.slice(0, websitePosition).filter(isPreviewableLink).length,
       },
     },
-    links: profile.links.filter(isPreviewableLink),
+    links: profile.links.filter(link => link.active && isPreviewableLink(link)),
   };
 
   const isWaSameAsPhone =
@@ -861,6 +826,7 @@ export function CardPortal({
           }
         />
         {/* Floating Dock: Exit preview / Save profile */}
+        {error && <p className="studio-save-error studio-preview-error" role="alert">{error}</p>}
         <div className="studio-mobile-dock studio-preview-dock">
           <button
             type="button"
@@ -1222,7 +1188,7 @@ export function CardPortal({
                       <ol>
                         {linkPositions.map((index, position) => {
                           const label = index === -1
-                            ? profile.modeContent?.websiteLabel?.trim() || "Official Website"
+                            ? profile.modeContent?.websiteLabel?.trim() || profile.website.trim()
                             : profile.links[index]?.label.trim() || `Link ${index + 1}`;
                           return (
                             <li key={index}>
@@ -1257,7 +1223,6 @@ export function CardPortal({
                         <span className="studio-mobile-field-tag" aria-hidden="true"><SvgTagIcon size={11} /> Label</span>
                         <input
                           aria-label="Website label"
-                          placeholder="Official Website"
                           maxLength={40}
                           value={profile.modeContent?.websiteLabel ?? ""}
                           onChange={event => update("modeContent", { ...profile.modeContent, websiteLabel: event.target.value })}
@@ -1268,7 +1233,6 @@ export function CardPortal({
                         <input
                           aria-label="Website URL"
                           type="url"
-                          placeholder="https://…"
                           maxLength={500}
                           value={profile.website}
                           onChange={event => update("website", event.target.value)}
@@ -1280,160 +1244,157 @@ export function CardPortal({
                         aria-label="Remove website"
                         title="Remove website"
                         disabled={!profile.website && !profile.modeContent?.websiteLabel}
-                        onClick={() => setProfile(previous => ({
-                          ...previous,
-                          website: "",
-                          modeContent: { ...previous.modeContent, websiteLabel: "" },
-                        }))}
+                        onClick={() => {
+                          setHasSavedWebsite(false);
+                          setProfile(previous => ({
+                            ...previous,
+                            website: "",
+                            modeContent: { ...previous.modeContent, websiteLabel: "", websiteSortOrder: undefined },
+                          }));
+                        }}
                       >
                         <SvgTrashIcon size={15} />
                       </button>
                     </div>
                   )}
 
-                  {profile.links.length === 0 ? (
+                  {profile.links.length === 0 && !hasSavedWebsite && (
                     <div className="studio-links-empty">
                       <p>No links added yet. Click &quot;Add link&quot; below to add Facebook, Instagram, LinkedIn, YouTube, or your website.</p>
                     </div>
-                  ) : (
-                    <>
-                      {profile.links.map((link, index) => {
-                        const brand = detectSocialBrand(link.url, link.label);
-                        const matchedPreset = PRESET_PLATFORMS.find(p => p.id === brand.kind) ?? PRESET_PLATFORMS[PRESET_PLATFORMS.length - 1];
-                        return (
-                          <div className="portal-link studio-link-item studio-link-single-row" key={index}>
-                            {/* 1. Platform picker */}
-                            <div className="studio-platform-picker">
-                              <button
-                                type="button"
-                                className={`studio-platform-trigger is-${brand.kind}`}
-                                onClick={() => setOpenPlatformIndex(openPlatformIndex === index ? null : index)}
-                                aria-expanded={openPlatformIndex === index}
-                                title="Select platform"
-                              >
-                                <span className="platform-trigger-badge">
-                                  <SocialBrandIcon kind={brand.kind} size={22} />
-                                </span>
-                                <span className="platform-trigger-name">{matchedPreset?.label ?? "Select platform"}</span>
-                                <span className={`platform-trigger-arrow ${openPlatformIndex === index ? "is-open" : ""}`}>
-                                  <SvgChevronDown size={14} />
-                                </span>
-                              </button>
-
-                              {openPlatformIndex === index && (
-                                <div className="studio-platform-popover" role="listbox">
-                                  <div className="platform-popover-header">
-                                    <span>Select platform</span>
-                                    <button
-                                      type="button"
-                                      className="platform-popover-close"
-                                      onClick={() => setOpenPlatformIndex(null)}
-                                      aria-label="Close"
-                                    >
-                                      <SvgCloseIcon size={12} />
-                                    </button>
-                                  </div>
-                                  <div className="platform-popover-grid">
-                                    {PRESET_PLATFORMS.map(p => {
-                                      const isSelected = brand.kind === p.id;
-                                      return (
-                                        <button
-                                          key={p.id}
-                                          type="button"
-                                          role="option"
-                                          aria-selected={isSelected}
-                                          className={`platform-popover-item is-${p.id} ${isSelected ? "is-selected" : ""}`}
-                                          onClick={() => {
-                                            handlePlatformChange(index, p.id);
-                                            setOpenPlatformIndex(null);
-                                          }}
-                                        >
-                                          <span className="popover-item-icon">
-                                            <SocialBrandIcon kind={p.id} size={20} />
-                                          </span>
-                                          <span className="popover-item-label">{p.label}</span>
-                                          {isSelected && (
-                                            <span className="popover-item-check">
-                                              <SvgCheckIcon size={12} />
-                                            </span>
-                                          )}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Native select preserved for accessibility and automated testing */}
-                              <select
-                                aria-label={`Link ${index + 1} platform`}
-                                className="studio-platform-native-hidden"
-                                value={brand.kind}
-                                onChange={event => handlePlatformChange(index, event.target.value)}
-                              >
-                                {PRESET_PLATFORMS.map(p => (
-                                  <option key={p.id} value={p.id}>{p.label}</option>
-                                ))}
-                              </select>
-                            </div>
-
-                            {/* 2. Label input */}
-                            <div className="studio-link-field studio-link-label-col">
-                              <span className="studio-mobile-field-tag" aria-hidden="true">
-                                <SvgTagIcon size={11} /> Label
-                              </span>
-                              <input
-                                required
-                                maxLength={40}
-                                value={link.label}
-                                aria-label={`Link ${index + 1} label`}
-                                placeholder={matchedPreset?.label ?? "Label"}
-                                onChange={event => update("links", profile.links.map((item, i) => i === index ? { ...item, label: event.target.value } : item))}
-                              />
-                            </div>
-
-                            {/* 3. URL input */}
-                            <div className="studio-link-field studio-link-url-col">
-                              <span className="studio-mobile-field-tag" aria-hidden="true">
-                                <SvgLinkIcon size={11} /> URL
-                              </span>
-                              <input
-                                required
-                                type="url"
-                                maxLength={500}
-                                value={link.url}
-                                aria-label={`Link ${index + 1} URL`}
-                                placeholder={matchedPreset?.placeholder ?? "https://..."}
-                                onChange={event => update("links", profile.links.map((item, i) => i === index ? { ...item, url: event.target.value } : item))}
-                              />
-                            </div>
-
-                            {/* 4. Remove button */}
-                            <button
-                              type="button"
-                              className="quiet studio-btn-remove"
-                              onClick={() => {
-                                setProfile(previous => ({
-                                  ...previous,
-                                  links: previous.links.filter((_, i) => i !== index),
-                                  modeContent: {
-                                    ...previous.modeContent,
-                                    websiteSortOrder: index < websitePosition ? websitePosition - 1 : previous.modeContent?.websiteSortOrder,
-                                  },
-                                }));
-                                setOpenPlatformIndex(null);
-                              }}
-                              title="Remove link"
-                              aria-label={`Remove link ${index + 1}`}
-                            >
-                              <SvgTrashIcon size={15} />
-                              <span className="sr-only">Remove link</span>
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </>
                   )}
+                  {profile.links.map((link, index) => {
+                    const platform = PRESET_PLATFORMS.find(p => p.id === link.platform);
+                    return (
+                      <div className="studio-link-item studio-link-single-row" key={index}>
+                        {/* 1. Platform picker */}
+                        <div className="studio-platform-picker" onKeyDown={event => {
+                          if (event.key !== "Escape" || openPlatformIndex !== index) return;
+                          setOpenPlatformIndex(null);
+                          event.currentTarget.querySelector<HTMLButtonElement>(".studio-platform-trigger")?.focus();
+                        }}>
+                          <button
+                            type="button"
+                            className="studio-platform-trigger"
+                            onClick={() => setOpenPlatformIndex(openPlatformIndex === index ? null : index)}
+                            aria-expanded={openPlatformIndex === index}
+                            aria-label={`Link ${index + 1} platform: ${platform?.label ?? "Select platform"}`}
+                            title={platform?.label ?? "Select platform"}
+                          >
+                            {platform && (
+                              <span className="platform-trigger-badge">
+                                <SocialBrandIcon kind={platform.id} size={22} />
+                              </span>
+                            )}
+                            <span className="platform-trigger-name">{platform?.shortLabel ?? "Select platform"}</span>
+                            <span className={`platform-trigger-arrow ${openPlatformIndex === index ? "is-open" : ""}`}>
+                              <SvgChevronDown size={14} />
+                            </span>
+                          </button>
+
+                          {openPlatformIndex === index && (
+                            <div className="studio-platform-popover" role="group" aria-label="Platform choices" ref={platformMenuRef}>
+                              <div className="platform-popover-header">
+                                <span>Select platform</span>
+                                <button
+                                  type="button"
+                                  className="platform-popover-close"
+                                  onClick={event => {
+                                    event.currentTarget.closest(".studio-platform-picker")
+                                      ?.querySelector<HTMLButtonElement>(".studio-platform-trigger")?.focus();
+                                    setOpenPlatformIndex(null);
+                                  }}
+                                  aria-label="Close"
+                                >
+                                  <SvgCloseIcon size={12} />
+                                </button>
+                              </div>
+                              <div className="platform-popover-grid">
+                                {PRESET_PLATFORMS.map(p => {
+                                  const isSelected = link.platform === p.id;
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      aria-pressed={isSelected}
+                                      className={`platform-popover-item is-${p.id} ${isSelected ? "is-selected" : ""}`}
+                                      onClick={event => {
+                                        event.currentTarget.closest(".studio-platform-picker")
+                                          ?.querySelector<HTMLButtonElement>(".studio-platform-trigger")?.focus();
+                                        handlePlatformChange(index, p.id);
+                                        setOpenPlatformIndex(null);
+                                      }}
+                                    >
+                                      <span className="popover-item-icon">
+                                        <SocialBrandIcon kind={p.id} size={20} />
+                                      </span>
+                                      <span className="popover-item-label">{p.label}</span>
+                                      {isSelected && (
+                                        <span className="popover-item-check">
+                                          <SvgCheckIcon size={12} />
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 2. Label input */}
+                        <div className="studio-link-field studio-link-label-col">
+                          <span className="studio-mobile-field-tag" aria-hidden="true">
+                            <SvgTagIcon size={11} /> Label
+                          </span>
+                          <input
+                            required={Boolean(link.url.trim() || link.label.trim())}
+                            maxLength={40}
+                            value={link.label}
+                            aria-label={`Link ${index + 1} label`}
+                            onChange={event => update("links", profile.links.map((item, i) => i === index ? { ...item, label: event.target.value } : item))}
+                          />
+                        </div>
+
+                        {/* 3. URL input */}
+                        <div className="studio-link-field studio-link-url-col">
+                          <span className="studio-mobile-field-tag" aria-hidden="true">
+                            <SvgLinkIcon size={11} /> URL
+                          </span>
+                          <input
+                            required={Boolean(link.url.trim() || link.label.trim())}
+                            type="url"
+                            maxLength={500}
+                            value={link.url}
+                            aria-label={`Link ${index + 1} URL`}
+                            onChange={event => update("links", profile.links.map((item, i) => i === index ? { ...item, url: event.target.value } : item))}
+                          />
+                        </div>
+
+                        {/* 4. Remove button */}
+                        <button
+                          type="button"
+                          className="quiet studio-btn-remove"
+                          onClick={() => {
+                            setProfile(previous => ({
+                              ...previous,
+                              links: previous.links.filter((_, i) => i !== index),
+                              modeContent: {
+                                ...previous.modeContent,
+                                websiteSortOrder: index < websitePosition ? websitePosition - 1 : previous.modeContent?.websiteSortOrder,
+                              },
+                            }));
+                            setOpenPlatformIndex(null);
+                          }}
+                          title="Remove link"
+                          aria-label={`Remove link ${index + 1}`}
+                        >
+                          <SvgTrashIcon size={15} />
+                          <span className="sr-only">Remove link</span>
+                        </button>
+                      </div>
+                    );
+                  })}
 
                   <button
                     type="button"

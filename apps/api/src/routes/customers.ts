@@ -80,10 +80,21 @@ async function claimable(tx: Transaction, token: Awaited<ReturnType<typeof readC
 }
 
 async function saveProfile(tx: Transaction, profileId: string, input: ProfileInput) {
-  const { links, ...fields } = input;
-  await tx.update(customerProfiles).set({ ...fields, published: true, updatedAt: new Date() }).where(eq(customerProfiles.id, profileId));
+  const { links, modeContent, ...fields } = input;
+  const linkPlatforms: NonNullable<z.infer<typeof ProfileModesSchema>["linkPlatforms"]> = [];
+  const linkRows = links.map(({ platform, ...link }) => {
+    const id = randomUUID();
+    if (platform) linkPlatforms.push({ linkId: id, platform });
+    return { ...link, id, profileId };
+  });
+  await tx.update(customerProfiles).set({
+    ...fields,
+    modeContent: modeContent || linkPlatforms.length ? { ...modeContent, linkPlatforms } : undefined,
+    published: true,
+    updatedAt: new Date(),
+  }).where(eq(customerProfiles.id, profileId));
   await tx.delete(profileLinks).where(eq(profileLinks.profileId, profileId));
-  if (links.length) await tx.insert(profileLinks).values(links.map(link => ({ ...link, profileId })));
+  if (linkRows.length) await tx.insert(profileLinks).values(linkRows);
 }
 
 async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, account: typeof customerAccounts.$inferSelect, requestId: string,

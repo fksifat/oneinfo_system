@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ShareContactSchema, type ProfileModesSchema } from "@oneinfo/contracts";
 import type { z } from "zod";
+import { PRESET_PLATFORMS, savedLinkPlatform, type EditableProfileLink } from "./profile-links.js";
 import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
 
 export interface PublicProfileData {
@@ -20,7 +21,7 @@ export interface PublicProfileData {
     profileMode?: "BUSINESS" | "EVENT" | "PORTFOLIO";
     modeContent?: z.infer<typeof ProfileModesSchema> | undefined;
   };
-  links: { id?: string; label: string; url: string }[];
+  links: { id?: string; label: string; url: string; platform?: EditableProfileLink["platform"] }[];
 }
 
 // Minimal Luxury Icons
@@ -465,24 +466,39 @@ export function SocialBrandIcon({ kind, url, label, size = 40 }: { kind: string;
   }
 }
 
-export function detectSocialBrand(url: string, label: string): { name: string; kind: string } {
-  const target = `${url} ${label}`.toLowerCase();
-  if (target.includes("whatsapp") || target.includes("wa.me")) return { name: label || "WhatsApp", kind: "whatsapp" };
-  if (target.includes("maps.google") || target.includes("goo.gl/maps") || target.includes("maps.app.goo.gl") || target.includes("map") || target.includes("location") || target.includes("directions")) return { name: label || "Google Maps", kind: "map" };
-  if (target.includes("facebook") || target.includes("fb.me") || target.includes("fb.com")) return { name: label || "Facebook", kind: "facebook" };
-  if (target.includes("instagram") || target.includes("instagr.am")) return { name: label || "Instagram", kind: "instagram" };
-  if (target.includes("youtube") || target.includes("youtu.be")) return { name: label || "YouTube", kind: "youtube" };
-  if (target.includes("linkedin")) return { name: label || "LinkedIn", kind: "linkedin" };
-  if (target.includes("tiktok") || target.includes("tiktok.com")) return { name: label || "TikTok", kind: "tiktok" };
-  if (target.includes("twitter") || target.includes("x.com") || target.includes("t.co")) return { name: label || "X (Twitter)", kind: "twitter" };
-  if (target.includes("github")) return { name: label || "GitHub", kind: "github" };
-  if (target.includes("telegram") || target.includes("t.me")) return { name: label || "Telegram", kind: "telegram" };
+export function detectSocialBrand(url: string, label: string, platform?: EditableProfileLink["platform"]): { name: string; kind: string } {
+  if (platform) return { name: label, kind: platform };
+  const normalizedLabel = label.trim().toLowerCase();
+  const selected = PRESET_PLATFORMS.find(p =>
+    [p.id, p.label.toLowerCase(), p.shortLabel.toLowerCase()].includes(normalizedLabel));
+  if (selected) return { name: label, kind: selected.id };
+  let hostname = "";
+  let pathname = "";
+  try {
+    const parsed = new URL(url);
+    hostname = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    pathname = parsed.pathname.toLowerCase();
+  } catch {
+    // Incomplete URLs are normal while editing; fall back to the label.
+  }
+  const isDomain = (...domains: string[]) => domains.some(domain => hostname === domain || hostname.endsWith(`.${domain}`));
+  const target = label.toLowerCase();
+  if (isDomain("whatsapp.com", "wa.me") || target.includes("whatsapp")) return { name: label || "WhatsApp", kind: "whatsapp" };
+  if (isDomain("maps.google.com", "maps.app.goo.gl") || (isDomain("google.com", "goo.gl") && pathname.startsWith("/maps")) || target.includes("map") || target.includes("location") || target.includes("directions")) return { name: label || "Google Maps", kind: "map" };
+  if (isDomain("facebook.com", "fb.me", "fb.com") || target.includes("facebook")) return { name: label || "Facebook", kind: "facebook" };
+  if (isDomain("instagram.com", "instagr.am") || target.includes("instagram")) return { name: label || "Instagram", kind: "instagram" };
+  if (isDomain("youtube.com", "youtu.be") || target.includes("youtube")) return { name: label || "YouTube", kind: "youtube" };
+  if (isDomain("linkedin.com") || target.includes("linkedin")) return { name: label || "LinkedIn", kind: "linkedin" };
+  if (isDomain("tiktok.com") || target.includes("tiktok")) return { name: label || "TikTok", kind: "tiktok" };
+  if (isDomain("twitter.com", "x.com", "t.co") || target.includes("twitter")) return { name: label || "X (Twitter)", kind: "twitter" };
+  if (isDomain("github.com") || target.includes("github")) return { name: label || "GitHub", kind: "github" };
+  if (isDomain("telegram.org", "telegram.me", "t.me") || target.includes("telegram")) return { name: label || "Telegram", kind: "telegram" };
   if (target.includes("portfolio") || target.includes("work") || target.includes("project") || target.includes("showcase")) return { name: label || "Portfolio", kind: "portfolio" };
-  if (target.includes("behance") || target.includes("dribbble") || target.includes("figma") || target.includes("design") || target.includes("art")) return { name: label || "Design", kind: "design" };
-  if (target.includes("shop") || target.includes("store") || target.includes("product") || target.includes("ecommerce") || target.includes("e-commerce") || target.includes("daraz") || target.includes("amazon") || target.includes("etsy")) return { name: label || "Store", kind: "shop" };
-  if (target.includes("cal.com") || target.includes("calendly") || target.includes("calendar") || target.includes("meeting") || target.includes("schedule") || target.includes("book")) return { name: label || "Calendar", kind: "calendar" };
-  if (target.includes("medium") || target.includes("substack") || target.includes("blog") || target.includes("article") || target.includes("news") || target.includes("resume") || target.includes("cv")) return { name: label || "Blog / Articles", kind: "document" };
-  if (target.includes("spotify") || target.includes("soundcloud") || target.includes("music") || target.includes("podcast")) return { name: label || "Music", kind: "music" };
+  if (isDomain("behance.net", "dribbble.com", "figma.com") || target.includes("behance") || target.includes("dribbble") || target.includes("figma") || target.includes("design") || target.includes("art")) return { name: label || "Design", kind: "design" };
+  if (isDomain("daraz.com", "daraz.com.bd", "amazon.com", "etsy.com") || target.includes("shop") || target.includes("store") || target.includes("product") || target.includes("ecommerce") || target.includes("e-commerce") || target.includes("daraz") || target.includes("amazon") || target.includes("etsy")) return { name: label || "Store", kind: "shop" };
+  if (isDomain("cal.com", "calendly.com") || target.includes("calendly") || target.includes("calendar") || target.includes("meeting") || target.includes("schedule") || target.includes("book")) return { name: label || "Calendar", kind: "calendar" };
+  if (isDomain("medium.com", "substack.com") || target.includes("medium") || target.includes("substack") || target.includes("blog") || target.includes("article") || target.includes("news") || target.includes("resume") || target.includes("cv")) return { name: label || "Blog / Articles", kind: "document" };
+  if (isDomain("spotify.com", "soundcloud.com") || target.includes("spotify") || target.includes("soundcloud") || target.includes("music") || target.includes("podcast")) return { name: label || "Music", kind: "music" };
   return { name: label || "Website", kind: "globe" };
 }
 
@@ -553,7 +569,10 @@ export function ProfileView({
     ? profile.modeContent.whatsapp.trim()
     : (profile.modeContent?.whatsapp && !profile.phone ? profile.modeContent.whatsapp.trim() : profile.phone);
   const cleanWaPhone = customWa ? customWa.replace(/[^0-9]/g, "") : "";
-  const fallbackWaLink = links.find((l) => detectSocialBrand(l.url, l.label).kind === "whatsapp");
+  const brandForLink = (link: PublicProfileData["links"][number]) => detectSocialBrand(
+    link.url, link.label, link.platform ?? savedLinkPlatform(link, profile.modeContent?.linkPlatforms),
+  );
+  const fallbackWaLink = links.find(link => brandForLink(link).kind === "whatsapp");
   const waUrl = cleanWaPhone.length >= 8
     ? `https://wa.me/${cleanWaPhone}`
     : (fallbackWaLink ? fallbackWaLink.url : null);
@@ -561,7 +580,7 @@ export function ProfileView({
   // Resolve Map location link (custom mapUrl / address in modeContent, custom map link in links, company location, or fallback)
   const mapLink = links.find(
     (l) =>
-      detectSocialBrand(l.url, l.label).kind === "map" ||
+      brandForLink(l).kind === "map" ||
       /maps\.google|goo\.gl\/maps|maps\.app\.goo\.gl|\/maps\//i.test(l.url)
   );
   const customMapOrAddress = profile.modeContent?.mapUrl?.trim() || profile.modeContent?.address?.trim();
@@ -654,11 +673,11 @@ export function ProfileView({
       : wireMidColorMap[themeUpper] || "#c99c4d";
   const wireId = `coverWire-${(profile.theme || "MIDNIGHT").toLowerCase().replace(/_/g, "-")}`;
   const shineId = `coverShine-${(profile.theme || "MIDNIGHT").toLowerCase().replace(/_/g, "-")}`;
-  const websiteLabel = profile.modeContent?.websiteLabel?.trim() || "Official Website";
-  const websiteLink = { label: websiteLabel, url: profile.website };
+  const websiteLabel = profile.modeContent?.websiteLabel?.trim() ?? "";
+  const websiteLink = { label: websiteLabel, url: profile.website, platform: "globe" as const };
   const socialLinks = [...links];
   if (profile.website) socialLinks.splice(profile.modeContent?.websiteSortOrder ?? 0, 0, websiteLink);
-  const visibleSocialLinks = socialLinks.filter((link) => detectSocialBrand(link.url, link.label).kind !== "whatsapp");
+  const visibleSocialLinks = socialLinks.filter(link => brandForLink(link).kind !== "whatsapp");
 
   return (
     <div className={`profile-page ${themeClass}`}>
@@ -919,7 +938,7 @@ export function ProfileView({
             <div className="social-links-grid">
               {visibleSocialLinks
                 .map((link) => {
-                  const brand = detectSocialBrand(link.url, link.label);
+                  const brand = brandForLink(link);
                   return (
                     <a
                       key={link === websiteLink ? "website" : link.id ?? link.url}
@@ -927,14 +946,14 @@ export function ProfileView({
                       target="_blank"
                       rel="noreferrer"
                       className="social-card"
-                      title={link.label || brand.name}
+                      title={link.label || link.url}
                       onClick={() => onActivity?.("LINK", link.id)}
                     >
                       <div className={`social-card-icon is-${brand.kind}`}>
                         <SocialBrandIcon kind={brand.kind} url={link.url} label={link.label} />
                       </div>
                       <div className="social-card-details">
-                        <span className="social-card-name">{link.label}</span>
+                        {link.label && <span className="social-card-name">{link.label}</span>}
                         <span className="social-card-url">{link.url.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</span>
                       </div>
                       <div className="social-card-arrow" aria-hidden="true">
