@@ -5,7 +5,7 @@ import { adminPage } from "../domain/admin-page.js";
 import { ensureProfileHandle } from "../domain/profile-handles.js";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { AssignCardSchema, contactVcard, CreateProfileSchema, UpdateProfileSchema } from "@oneinfo/contracts";
+import { AssignCardSchema, contactVcard, CreateAdminProfileSchema, UpdateAdminProfileSchema } from "@oneinfo/contracts";
 import { and, asc, eq, getTableColumns, isNull, isNotNull, notExists, or, sql } from "drizzle-orm";
 import { requireOperator, optionalOperator } from "../auth.js";
 import { config } from "../config.js";
@@ -147,7 +147,7 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
 
   app.post("/", async (request, reply) => {
     const operator = await requireOperator(request, ["SUPER_ADMIN"]);
-    const input = parseBody(CreateProfileSchema, request.body);
+    const input = parseBody(CreateAdminProfileSchema, request.body);
     const { links, ...profileData } = input;
     const profile = await db.transaction(async (tx) => {
       const [created] = await tx
@@ -174,10 +174,10 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
   app.patch("/:profileId", async (request) => {
     const operator = await requireOperator(request, ["SUPER_ADMIN"]);
     const { profileId } = request.params as { profileId: string };
-    const parsed = parseBody(UpdateProfileSchema, request.body);
+    const parsed = parseBody(UpdateAdminProfileSchema, request.body);
     // Zod defaults belong to creation; a PATCH must only update supplied fields.
     const input = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(request.body as object, key))) as typeof parsed;
-    const { links, ...profileData } = input;
+    const { links, modeContent, ...profileData } = input;
     const [existing] = await db.select().from(customerProfiles).where(eq(customerProfiles.id, profileId)).limit(1);
     if (!existing) throw Object.assign(new Error("Profile not found"), { statusCode: 404 });
 
@@ -185,8 +185,12 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       await lockPrintedStock(tx);
       const [pending] = await tx.select().from(orderActivationProfiles).where(and(eq(orderActivationProfiles.profileId, profileId), isNull(orderActivationProfiles.redeemedAt)));
       if (pending && profileData.published) throw Object.assign(new Error("The client must activate this temporary profile with their secret code first."), { statusCode: 409 });
-      if (Object.keys(profileData).length) {
-        await tx.update(customerProfiles).set({ ...profileData, updatedAt: new Date() }).where(eq(customerProfiles.id, profileId));
+      if (Object.keys(profileData).length || modeContent) {
+        await tx.update(customerProfiles).set({
+          ...profileData,
+          modeContent: modeContent ? sql`${customerProfiles.modeContent} || ${JSON.stringify(modeContent)}::jsonb` : undefined,
+          updatedAt: new Date(),
+        }).where(eq(customerProfiles.id, profileId));
       }
       if (links) {
         await tx.delete(profileLinks).where(eq(profileLinks.profileId, profileId));

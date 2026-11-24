@@ -21,7 +21,7 @@ const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:3001";
 const isPreviewableLink = (link: Draft["links"][number]) =>
   Boolean(link.label.trim()) && HttpUrlSchema.safeParse(link.url.trim()).success;
 
-const PROFILE_THEMES = [
+export const PROFILE_THEMES = [
   {
     id: "MIDNIGHT",
     name: "Midnight",

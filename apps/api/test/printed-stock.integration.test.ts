@@ -815,6 +815,39 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
 
   });
 
+  it("saves admin profile media without overwriting customer profile settings", async () => {
+    const profile = await request("/api/v1/profiles", {
+      displayName: "Admin media profile", publicSlug: "admin-media-profile", published: true,
+      modeContent: { coverUrl: "https://media.example/initial.png", websiteLabel: "My website" },
+      links: [{ label: "My link", url: "https://example.com/link" }],
+    });
+    const linkId = profile.links[0].id;
+    const customerSettings = {
+      aboutSections: [{ heading: "About", body: "Written by the owner" }],
+      linkPlatforms: [{ linkId, platform: "portfolio" as const }],
+    };
+    expect(profile.modeContent).toMatchObject({ coverUrl: "https://media.example/initial.png", websiteLabel: "My website" });
+    await client.db.update(schema.customerProfiles).set({ modeContent: { ...profile.modeContent, ...customerSettings } })
+      .where(eq(schema.customerProfiles.id, profile.id));
+    const edit = (payload: object) => app.inject({ method: "PATCH", url: `/api/v1/profiles/${profile.id}`, headers, payload });
+    const updated = await edit({ avatarUrl: "https://media.example/avatar.png", headline: "Updated headline",
+      modeContent: { coverUrl: "https://media.example/updated.png", whatsapp: "01700000000", websiteLabel: "Portfolio" } });
+    expect(updated.statusCode, updated.body).toBe(200);
+    const list = (await request("/api/v1/profiles?query=admin-media-profile")).items;
+    expect(list).toEqual([expect.objectContaining({ avatarUrl: "https://media.example/avatar.png", headline: "Updated headline",
+      modeContent: { ...customerSettings, coverUrl: "https://media.example/updated.png", whatsapp: "01700000000", websiteLabel: "Portfolio" } })]);
+    expect((await request("/api/v1/profiles/public/admin-media-profile")).links[0].id).toBe(linkId);
+    const removed = await edit({ modeContent: { coverUrl: "" } });
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect(removed.json().modeContent).toMatchObject({ ...customerSettings, coverUrl: "", websiteLabel: "Portfolio" });
+    const biography = "  Admin bio\n\nWith its paragraph break.  ";
+    const studio = await edit({ bio: biography, modeContent: { aboutSections: [{ heading: "Projects", body: "Project details" }] } });
+    expect(studio.statusCode, studio.body).toBe(200);
+    expect(studio.json().bio).toBe(biography);
+    expect(studio.json().modeContent).toMatchObject({ linkPlatforms: customerSettings.linkPlatforms,
+      aboutSections: [{ heading: "Projects", body: "Project details" }] });
+  });
+
   it("hides only cancelled order drafts from the client profile list", async () => {
     const cancelled = await request("/api/v1/orders", orderPayload(2));
     const open = await request("/api/v1/orders", orderPayload());
