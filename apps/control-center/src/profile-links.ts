@@ -4,6 +4,15 @@ import type { z } from "zod";
 type LinkPlatform = z.infer<typeof ProfileLinkPlatformSchema>;
 type PlatformChoices = z.infer<typeof ProfileModesSchema>["linkPlatforms"];
 export type EditableProfileLink = z.infer<typeof CustomerProfileSchema>["links"][number] & { id?: string };
+export type ProfileLinkFields = {
+  links: EditableProfileLink[];
+  website: string;
+  modeContent?: Pick<z.infer<typeof ProfileModesSchema>, "websiteLabel" | "websiteSortOrder"> | undefined;
+};
+
+export function savedWebsitePosition(value: ProfileLinkFields) {
+  return Math.min(value.modeContent?.websiteSortOrder ?? 0, value.links.length);
+}
 
 export function savedLinkPlatform(link: { id?: string }, choices: PlatformChoices) {
   return choices?.find(choice => choice.linkId === link.id)?.platform;

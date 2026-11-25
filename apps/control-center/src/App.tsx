@@ -11,7 +11,9 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode
 import { ADMIN_READ_TIMEOUT, api } from "./api.js";
 import { CoverPhotoEditor } from "./CoverPhotoEditor.js";
 import { ProfilePhoto } from "./ProfilePhoto.js";
-import { ProfileView, ProfileSkeleton, WhatsAppIcon, type PublicProfileData } from "./ProfileView.js";
+import { ProfileView, ProfileSkeleton, WhatsAppIcon, restoreStoredLinkPlatform, type PublicProfileData } from "./ProfileView.js";
+import { ProfileLinksEditor } from "./ProfileLinksEditor.js";
+import { prepareProfileLinks, savedWebsitePosition, type EditableProfileLink } from "./profile-links.js";
 import { CardPassport } from "./CardPassport.js";
 import { CardPortal, PROFILE_THEMES } from "./CardPortal.js";
 import { TeamAdmin, TeamPortal } from "./TeamPortal.js";
@@ -50,7 +52,7 @@ interface Overview {
   stockAlerts?: { name: string; remaining: number }[];
 }
 
-interface ProfileLink { id?: string; label: string; url: string; sortOrder: number; active: boolean }
+type ProfileLink = EditableProfileLink;
 interface Profile {
   temporary?: boolean;
   handle?: string | null;
@@ -135,6 +137,23 @@ function initials(name: string) {
 function ProfileMediaImage({ src, className }: { src: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   return failed ? null : <img src={src} alt="" className={className} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
+function adminProfileInput(draft: ProfileDraft) {
+  const links = prepareProfileLinks(draft.links);
+  const website = draft.website.trim();
+  const websitePosition = savedWebsitePosition(draft);
+  return {
+    ...draft,
+    links,
+    website,
+    modeContent: {
+      ...draft.modeContent,
+      websiteSortOrder: website
+        ? links.filter(link => link.sortOrder < websitePosition).length
+        : draft.modeContent?.websiteSortOrder,
+    },
+  };
 }
 
 function changedFields(next: object, initial: Record<string, unknown>) {
@@ -370,7 +389,10 @@ export function App() {
     setBusy(true);
     try {
       const detail = await api<Profile>(`/api/v1/profiles/${profile.id}`, token);
-      const draft = { ...blankProfile, ...detail, links: detail.links ?? [] };
+      const links = (detail.links ?? []).map(link => ({
+        ...link, platform: link.platform ?? restoreStoredLinkPlatform(link, detail.modeContent?.linkPlatforms),
+      }));
+      const draft = { ...blankProfile, ...detail, links };
       originalProfile.current = draft;
       setEditing(draft);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load profile"); }
@@ -380,17 +402,15 @@ export function App() {
   const saveProfile = async () => {
     if (!editing || busy) return;
     setProfileError("");
-    const parsed = (editing.id ? UpdateAdminProfileSchema : CreateAdminProfileSchema).safeParse({
-      ...editing, links: editing.links.filter(link => link.label.trim() || link.url.trim()),
-    });
-    if (!parsed.success) { setProfileError(parsed.error.issues[0]?.message ?? "Check your profile details."); return; }
-    setBusy(true);
     try {
       const { id } = editing;
+      const parsed = (id ? UpdateAdminProfileSchema : CreateAdminProfileSchema).safeParse(adminProfileInput(editing));
+      if (!parsed.success) { setProfileError(parsed.error.issues[0]?.message ?? "Check your profile details."); return; }
+      setBusy(true);
       let payload: object = parsed.data;
       if (id && originalProfile.current) {
         const { modeContent, ...fields } = parsed.data;
-        const { modeContent: originalMode, ...originalFields } = UpdateAdminProfileSchema.parse(originalProfile.current);
+        const { modeContent: originalMode, ...originalFields } = UpdateAdminProfileSchema.parse(adminProfileInput(originalProfile.current));
         const modeChanges = changedFields(modeContent ?? {}, originalMode ?? {});
         payload = { ...changedFields(fields, originalFields), ...(Object.keys(modeChanges).length ? { modeContent: modeChanges } : {}) };
       }
@@ -990,7 +1010,6 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
   const [photoBusy, setPhotoBusy] = useState(false);
   const [coverBusy, setCoverBusy] = useState(false);
   const [previewOnMobile, setPreviewOnMobile] = useState(false);
-  const [showWebsiteRow, setShowWebsiteRow] = useState(() => Boolean(value.website.trim()));
   const mediaBusy = photoBusy || coverBusy;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -1006,17 +1025,20 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
   const sections = value.modeContent?.aboutSections ?? [];
   const updateSection = (index: number, fields: Partial<(typeof sections)[number]>) =>
     updateMode({ aboutSections: sections.map((section, i) => i === index ? { ...section, ...fields } : section) });
-  const updateLink = (index: number, fields: Partial<ProfileLink>) =>
-    update("links", value.links.map((link, i) => i === index ? { ...link, ...fields } : link));
   const samePhone = value.modeContent?.whatsappSameAsPhone !== false && (!value.modeContent?.whatsapp || value.modeContent.whatsapp === value.phone);
   const themeName = PROFILE_THEMES.find(theme => theme.id === value.theme)?.name;
+  const isPreviewable = (link: ProfileLink) => link.active && link.label.trim() && HttpUrlSchema.safeParse(link.url.trim()).success;
   const preview = {
     profile: {
       ...value,
       displayName: value.displayName.trim() || "Client name",
       website: HttpUrlSchema.safeParse(value.website.trim()).data ?? "",
+      modeContent: {
+        ...value.modeContent,
+        websiteSortOrder: value.links.slice(0, savedWebsitePosition(value)).filter(isPreviewable).length,
+      },
     },
-    links: value.links.filter(link => link.active && link.label.trim() && HttpUrlSchema.safeParse(link.url.trim()).success),
+    links: value.links.filter(isPreviewable),
   };
 
   return (
@@ -1086,27 +1108,11 @@ function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }:
             <button type="button" className="studio-btn-add" disabled={sections.length >= PROFILE_ABOUT_MAX_SECTIONS} onClick={() => updateMode({ aboutSections: [...sections, { heading: "", body: "" }] })}>+ Add section</button>
           </fieldset>
 
-          <fieldset className="studio-card admin-studio-links">
-            <legend>Social &amp; other links</legend>
-            {showWebsiteRow && (
-              <div className="admin-studio-link" role="group" aria-label="Saved website">
-                <label>Label<input aria-label="Website label" maxLength={60} value={value.modeContent?.websiteLabel ?? ""} onChange={event => updateMode({ websiteLabel: event.target.value })} /></label>
-                <label>URL<input aria-label="Website URL" type="url" maxLength={500} value={value.website} onChange={event => update("website", event.target.value)} /></label>
-                <button className="studio-btn-remove" type="button" aria-label="Remove website" onClick={() => {
-                  setShowWebsiteRow(false);
-                  setValue(current => current ? { ...current, website: "", modeContent: { ...current.modeContent, websiteLabel: "" } } : null);
-                }}>×</button>
-              </div>
-            )}
-            {value.links.map((link, index) => (
-              <div className="admin-studio-link" key={link.id ?? index}>
-                <label>Label<input required={Boolean(link.url.trim())} aria-label={`Link ${index + 1} label`} maxLength={40} value={link.label} onChange={event => updateLink(index, { label: event.target.value })} /></label>
-                <label>URL<input required={Boolean(link.label.trim())} type="url" aria-label={`Link ${index + 1} URL`} maxLength={500} value={link.url} onChange={event => updateLink(index, { url: event.target.value })} /></label>
-                <button className="studio-btn-remove" type="button" aria-label={`Remove link ${index + 1}`} onClick={() => update("links", value.links.filter((_, i) => i !== index))}>×</button>
-              </div>
-            ))}
-            <button type="button" className="studio-btn-add" disabled={value.links.length >= 12} onClick={() => update("links", [...value.links, { label: "", url: "", sortOrder: value.links.length, active: true }])}>+ Add link</button>
-          </fieldset>
+          <ProfileLinksEditor value={value} onChange={({ modeContent, ...fields }) => {
+            setValue(current => current ? {
+              ...current, ...fields, modeContent: { ...current.modeContent, ...modeContent },
+            } : null);
+          }} />
 
           <fieldset className="studio-card">
             <legend>Card settings</legend>

@@ -218,6 +218,42 @@ try {
         if(width===1440){await uploadPhoto();await fill('Public slug','ui-created-profile');await fill('Display name','UI Created Profile');failProfileSave=true;await click('Save profile');await until(`!!document.querySelector('.profile-save-error')`);assert.equal(await evaluate(`document.querySelector('.editor-panel').contains(document.querySelector('[role=alert]'))`),true);failProfileSave=false;await click('Save profile');await until(`!document.querySelector('.editor-panel[open]')`);await evaluate(`document.querySelector('.list-toolbar button').focus();document.querySelector('.list-toolbar button').click()`);}
         await until(`document.querySelector('.editor-panel[open]')?.querySelector('[aria-label="Close profile editor"]')?.disabled===false&&document.querySelector('.editor-panel').contains(document.activeElement)`);
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});await until(`!document.querySelector('.editor-panel[open]')`);console.log('profile-editor-escape PASS');
+        if (width === 1440) {
+          const fixture = await api('/api/v1/profiles', {
+            publicSlug: 'admin-link-editor-qa', displayName: 'Admin Link Editor QA',
+            website: 'https://example.org/site', modeContent: { websiteLabel: 'Saved site' },
+            links: [{ label: 'Project links', url: 'https://example.org/work', platform: 'portfolio' }],
+          }, headers);
+          const editButton = `Array.from(document.querySelectorAll('.client-profile-table tr')).find(row => row.textContent.includes('Admin Link Editor QA'))?.querySelector('button')`;
+          await until(`!!(${editButton})`);
+          await evaluate(`(${editButton}).click()`);
+          await until(`!!document.querySelector('[aria-label="Link 1 platform: Portfolio / Work"]')`);
+          await click('Add link');
+          await until(`!!document.querySelector('[aria-label="Platform choices"]')`);
+          assert.equal(await evaluate(`document.querySelector('[aria-label="Link 2 URL"]').value`), '');
+          assert.equal(await evaluate(`document.querySelector('[aria-label="Link 2 label"]').value`), '');
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+          await until(`!!document.querySelector('.editor-panel[open]') && !document.querySelector('[aria-label="Platform choices"]')`);
+          await set('[aria-label="Link 2 label"]', 'Contact directory');
+          await set('[aria-label="Link 2 URL"]', 'https://example.org/directory');
+          await evaluate(`document.querySelector('[aria-label="Link 2 platform: Select platform"]').click()`);
+          await click('LinkedIn');
+          assert.equal(await evaluate(`document.querySelector('[aria-label="Link 2 URL"]').value`), 'https://example.org/directory');
+          await evaluate(`document.querySelector('.studio-link-order').open = true`);
+          await set('[aria-label="Position of Contact directory"]', '0');
+          await click('Save profile');
+          await until(`!document.querySelector('.editor-panel[open]')`);
+          const saved = await api(`/api/v1/profiles/${fixture.id}`, undefined, headers);
+          assert.deepEqual(saved.links.map(link => link.label), ['Contact directory', 'Project links']);
+          assert.equal(saved.modeContent.websiteSortOrder, 1);
+          assert.deepEqual(saved.modeContent.linkPlatforms, [
+            { linkId: saved.links[0].id, platform: 'linkedin' }, { linkId: saved.links[1].id, platform: 'portfolio' },
+          ]);
+          await evaluate(`(${editButton}).click()`);
+          await until(`!!document.querySelector('[aria-label="Link 1 platform: LinkedIn"]')`);
+          await evaluate(`document.querySelector('[aria-label="Close profile editor"]').click()`);
+          console.log('Admin link editor preserves explicit platforms, URLs, legacy website and display order PASS');
+        }
       }
       if(label==='Products'){const opened=await evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith('Edit ')&&b.classList.contains('catalog-secondary'));if(!b)return false;b.click();return true})()`);if(opened){await delay(200);await inspect('admin-product-editor-'+width);for(const section of ['Details','Colours & prices','Media','Warranty','Publishing']){await evaluate(`(()=>{const b=[...document.querySelectorAll('.catalog-editor-nav button')].find(b=>b.textContent===${JSON.stringify(section)});b.click()})()`);assert.equal(await evaluate(`document.querySelectorAll('.catalog-section:not([hidden])').length`),1);}await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});}}
       if(label==='Orders'){

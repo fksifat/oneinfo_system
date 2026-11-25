@@ -3,6 +3,8 @@ import { publicProfileAvailable } from "../domain/profile-visibility.js";
 import { lockPrintedStock } from "../domain/printed-stock.js";
 import { adminPage } from "../domain/admin-page.js";
 import { ensureProfileHandle } from "../domain/profile-handles.js";
+import { profileLinkRows } from "../domain/profile-link-rows.js";
+import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AssignCardSchema, contactVcard, CreateAdminProfileSchema, UpdateAdminProfileSchema } from "@oneinfo/contracts";
@@ -148,17 +150,18 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
   app.post("/", async (request, reply) => {
     const operator = await requireOperator(request, ["SUPER_ADMIN"]);
     const input = parseBody(CreateAdminProfileSchema, request.body);
-    const { links, ...profileData } = input;
+    const { links, modeContent, ...profileData } = input;
+    const profileId = randomUUID();
+    const { rows, linkPlatforms } = profileLinkRows(profileId, links);
     const profile = await db.transaction(async (tx) => {
       const [created] = await tx
         .insert(customerProfiles)
-        .values({ ...profileData, ownerOperatorId: operator.operatorId })
+        .values({ ...profileData, id: profileId, ownerOperatorId: operator.operatorId,
+          modeContent: linkPlatforms.length ? { ...modeContent, linkPlatforms } : modeContent })
         .returning();
       if (!created) throw new Error("Profile could not be created");
       await ensureProfileHandle(tx, created.id, created.displayName);
-      if (links.length) {
-        await tx.insert(profileLinks).values(links.map((link) => ({ ...link, profileId: created.id })));
-      }
+      if (rows.length) await tx.insert(profileLinks).values(rows);
       await tx.insert(auditLogs).values({
         actorId: operator.operatorId,
         action: "PROFILE_CREATED",
@@ -178,6 +181,8 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
     // Zod defaults belong to creation; a PATCH must only update supplied fields.
     const input = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(request.body as object, key))) as typeof parsed;
     const { links, modeContent, ...profileData } = input;
+    const linkUpdate = links ? profileLinkRows(profileId, links) : undefined;
+    const modeUpdate = linkUpdate ? { ...modeContent, linkPlatforms: linkUpdate.linkPlatforms } : modeContent;
     const [existing] = await db.select().from(customerProfiles).where(eq(customerProfiles.id, profileId)).limit(1);
     if (!existing) throw Object.assign(new Error("Profile not found"), { statusCode: 404 });
 
@@ -185,16 +190,16 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       await lockPrintedStock(tx);
       const [pending] = await tx.select().from(orderActivationProfiles).where(and(eq(orderActivationProfiles.profileId, profileId), isNull(orderActivationProfiles.redeemedAt)));
       if (pending && profileData.published) throw Object.assign(new Error("The client must activate this temporary profile with their secret code first."), { statusCode: 409 });
-      if (Object.keys(profileData).length || modeContent) {
+      if (Object.keys(profileData).length || modeUpdate) {
         await tx.update(customerProfiles).set({
           ...profileData,
-          modeContent: modeContent ? sql`${customerProfiles.modeContent} || ${JSON.stringify(modeContent)}::jsonb` : undefined,
+          modeContent: modeUpdate ? sql`${customerProfiles.modeContent} || ${JSON.stringify(modeUpdate)}::jsonb` : undefined,
           updatedAt: new Date(),
         }).where(eq(customerProfiles.id, profileId));
       }
-      if (links) {
+      if (linkUpdate) {
         await tx.delete(profileLinks).where(eq(profileLinks.profileId, profileId));
-        if (links.length) await tx.insert(profileLinks).values(links.map((link) => ({ ...link, profileId })));
+        if (linkUpdate.rows.length) await tx.insert(profileLinks).values(linkUpdate.rows);
       }
       await tx.insert(auditLogs).values({
         actorId: operator.operatorId,
