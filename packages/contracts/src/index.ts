@@ -186,6 +186,7 @@ export const ProfileLinkPlatformSchema = z.enum([
   "facebook", "instagram", "linkedin", "youtube", "twitter", "tiktok", "telegram", "github",
   "portfolio", "design", "shop", "calendar", "map", "globe",
 ]);
+export const ProfileLinkInputSchema = ProfileLinkSchema.extend({ platform: ProfileLinkPlatformSchema.optional() });
 
 export const ProfileModesSchema = z.object({
   aboutSections: z.array(z.object({
@@ -208,12 +209,13 @@ export const ProfileModesSchema = z.object({
 });
 export const CreateAdminProfileSchema = CreateProfileSchema.extend({
   bio: z.string().max(PROFILE_BIO_MAX_LENGTH).default(""),
-  modeContent: ProfileModesSchema.pick({ aboutSections: true, coverUrl: true, websiteLabel: true, whatsapp: true, whatsappSameAsPhone: true, address: true, mapUrl: true }).optional(),
+  links: z.array(ProfileLinkInputSchema).max(12).default([]),
+  modeContent: ProfileModesSchema.pick({ aboutSections: true, coverUrl: true, websiteLabel: true, websiteSortOrder: true, whatsapp: true, whatsappSameAsPhone: true, address: true, mapUrl: true }).optional(),
 });
 export const UpdateAdminProfileSchema = CreateAdminProfileSchema.omit({ publicSlug: true }).partial();
 
 export const CustomerProfileSchema = CreateProfileSchema.omit({ publicSlug: true, published: true }).extend({
-  links: z.array(ProfileLinkSchema.extend({ platform: ProfileLinkPlatformSchema.optional() })).max(12).default([]),
+  links: z.array(ProfileLinkInputSchema).max(12).default([]),
   bio: z.string().max(PROFILE_BIO_MAX_LENGTH).default(""),
   profileMode: z.enum(profileModes).default("BUSINESS"), modeContent: ProfileModesSchema.default({}),
 });

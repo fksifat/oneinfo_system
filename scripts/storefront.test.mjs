@@ -661,8 +661,8 @@ test("customer profile social links omit box background, render authentic brand 
   assert.match(profileViewSrc, /coverWire-/); // Theme-dynamic cover wire
   assert.match(profileViewSrc, /coverShine-/); // Theme-dynamic cover shine
 
-  const cardPortalSrc = readFileSync("apps/control-center/src/CardPortal.tsx", "utf8");
-  assert.match(cardPortalSrc, /PRESET_PLATFORMS/);
+  const linkEditorSrc = readFileSync("apps/control-center/src/ProfileLinksEditor.tsx", "utf8");
+  assert.match(linkEditorSrc, /PRESET_PLATFORMS/);
   assert.match(readFileSync("apps/control-center/src/profile-links.ts", "utf8"), /Website \/ Other/);
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");
@@ -765,8 +765,9 @@ test("platform picker removes WhatsApp from presets, uses real SVGs, cleans link
   assert.match(cardPortalSrc, /prepareProfileLinks\(profile\.links\)/);
 
   // Size props are passed to SocialBrandIcon
-  assert.match(cardPortalSrc, /SocialBrandIcon kind=\{platform\.id\} size=\{22\}/);
-  assert.match(cardPortalSrc, /SocialBrandIcon kind=\{p\.id\} size=\{20\}/);
+  const linkEditorSrc = readFileSync("apps/control-center/src/ProfileLinksEditor.tsx", "utf8");
+  assert.match(linkEditorSrc, /SocialBrandIcon kind=\{platform\.id\} size=\{22\}/);
+  assert.match(linkEditorSrc, /SocialBrandIcon kind=\{p\.id\} size=\{20\}/);
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");
   // Popover uses vertical column layout avoiding clipping
@@ -834,15 +835,19 @@ test("profile editor supports compact tabs, inline WhatsApp toggle next to phone
 
 test("social links editor uses a desktop table and compact mobile rows", () => {
   const cardPortalSrc = readFileSync("apps/control-center/src/CardPortal.tsx", "utf8");
-  assert.match(cardPortalSrc, /studio-link-single-row/);
-  assert.match(cardPortalSrc, /studio-links-table-header/);
-  assert.match(cardPortalSrc, /studio-link-label-col/);
-  assert.match(cardPortalSrc, /studio-link-url-col/);
-  assert.match(cardPortalSrc, /studio-card-legend/);
-  assert.match(cardPortalSrc, /studio-legend-icon/);
-  assert.match(cardPortalSrc, /SvgGlobeIcon/);
+  const adminSrc = readFileSync("apps/control-center/src/App.tsx", "utf8");
+  const linkEditorSrc = readFileSync("apps/control-center/src/ProfileLinksEditor.tsx", "utf8");
+  assert.match(cardPortalSrc, /<ProfileLinksEditor /);
+  assert.match(adminSrc, /<ProfileLinksEditor /);
+  assert.match(linkEditorSrc, /studio-link-single-row/);
+  assert.match(linkEditorSrc, /studio-links-table-header/);
+  assert.match(linkEditorSrc, /studio-link-label-col/);
+  assert.match(linkEditorSrc, /studio-link-url-col/);
+  assert.match(linkEditorSrc, /studio-card-legend/);
+  assert.match(linkEditorSrc, /studio-legend-icon/);
+  assert.match(linkEditorSrc, /SvgGlobeIcon/);
   assert.match(cardPortalSrc, /SvgUserIcon/);
-  assert.match(cardPortalSrc, /studio-mobile-field-tag/);
+  assert.match(linkEditorSrc, /studio-mobile-field-tag/);
   assert.match(cardPortalSrc, /htmlFor="studio-field-phone"/);
 
   const stylesCss = readFileSync("apps/control-center/src/styles.css", "utf8");

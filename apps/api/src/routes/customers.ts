@@ -1,6 +1,7 @@
 import { publicProfileAvailable } from "../domain/profile-visibility.js";
 import { ensureProfileHandle } from "../domain/profile-handles.js";
 import { randomBytes, randomUUID } from "node:crypto";
+import { profileLinkRows } from "../domain/profile-link-rows.js";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -81,12 +82,7 @@ async function claimable(tx: Transaction, token: Awaited<ReturnType<typeof readC
 
 async function saveProfile(tx: Transaction, profileId: string, input: ProfileInput) {
   const { links, modeContent, ...fields } = input;
-  const linkPlatforms: NonNullable<z.infer<typeof ProfileModesSchema>["linkPlatforms"]> = [];
-  const linkRows = links.map(({ platform, ...link }) => {
-    const id = randomUUID();
-    if (platform) linkPlatforms.push({ linkId: id, platform });
-    return { ...link, id, profileId };
-  });
+  const { rows, linkPlatforms } = profileLinkRows(profileId, links);
   await tx.update(customerProfiles).set({
     ...fields,
     modeContent: modeContent || linkPlatforms.length ? { ...modeContent, linkPlatforms } : undefined,
@@ -94,7 +90,7 @@ async function saveProfile(tx: Transaction, profileId: string, input: ProfileInp
     updatedAt: new Date(),
   }).where(eq(customerProfiles.id, profileId));
   await tx.delete(profileLinks).where(eq(profileLinks.profileId, profileId));
-  if (linkRows.length) await tx.insert(profileLinks).values(linkRows);
+  if (rows.length) await tx.insert(profileLinks).values(rows);
 }
 
 async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, account: typeof customerAccounts.$inferSelect, requestId: string,
