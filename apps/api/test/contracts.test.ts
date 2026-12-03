@@ -15,6 +15,13 @@ describe("trust boundary validation", () => {
     const note = "  বাংলা NFC test\nSecond line  ";
     expect(NfcUtilitySchema.parse({ operation: "WRITE", recordType: "TEXT", value: note, overwriteConfirmed: true })).toMatchObject({ value: note });
   });
+  it("accepts named batches with spaces and keeps invalid codes out", () => {
+    const batch = { batchCode: "  BATCH-20261122-Oneinfo Signature  ", productVariantId: "CARD", quantity: 10 };
+    expect(CreateBatchSchema.parse(batch).batchCode).toBe("BATCH-20261122-Oneinfo Signature");
+    for (const batchCode of ["ab", "a".repeat(65), "BATCH/Signature", "BATCH\nSignature", "   "]) {
+      expect(CreateBatchSchema.safeParse({ ...batch, batchCode }).success).toBe(false);
+    }
+  });
   it("requires one distinct safe link per imported card", () => {
     const batch = { batchCode: "BULK-TEST", productVariantId: "CARD", quantity: 2 };
     expect(CreateBatchSchema.safeParse({ ...batch, links: ["https://example.com/a", "https://example.com/b"] }).success).toBe(true);
