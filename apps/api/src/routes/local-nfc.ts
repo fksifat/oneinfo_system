@@ -566,6 +566,11 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
       (session) => session.stationId === device.stationId && session.state === "PENDING",
     );
     if (!task) return { task: null };
+    if (task.utility?.operation === "WRITE" && task.utility.recordType === "VCARD" && (request.query as { vcard?: string }).vcard !== "1") {
+      task.state = "FAILED";
+      task.result = { uid: "", techList: [], ndefFormatted: false, records: [], deviceMetadata: {}, errorCode: "UPDATE_ANDROID_APP_FOR_VCARD" };
+      return { task: null };
+    }
     task.state = "READING";
     task.deviceId = device.id;
     return { sessionId: task.id, expiresAt: task.expiresAt, utility: task.protection
@@ -626,7 +631,10 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
     if (!result.errorCode && session.utility?.operation === "WRITE") {
       const record = result.records[0];
       const value = session.utility.recordType === "URL" ? record?.uri : record?.payloadText;
-      if (result.records.length !== 1 || value !== session.utility.value) result = { ...result, errorCode: "READBACK_MISMATCH" };
+      const validVcard = session.utility.recordType !== "VCARD" || (result.ndefFormatted && record?.tnf === 2 &&
+        ["text/vcard", "text/x-vcard"].includes(record.type.toLowerCase()) &&
+        record.payloadHex.toLowerCase() === Buffer.from(session.utility.value, "utf8").toString("hex"));
+      if (!validVcard || result.records.length !== 1 || value !== session.utility.value) result = { ...result, errorCode: "READBACK_MISMATCH" };
     }
     if (session.state !== "READING") {
       if (JSON.stringify(session.result) === JSON.stringify(result)) return { accepted: true, state: session.state };

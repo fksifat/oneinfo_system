@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { NfcUtilitySchema } from "@oneinfo/contracts";
+import { NfcUtilitySchema, NfcVcardSchema } from "@oneinfo/contracts";
 import { api, type Credentials } from "./api.js";
 import { NfcInspector, type NfcReadResult } from "./NfcInspector.js";
 
@@ -47,11 +47,26 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
     return () => { disposed = true; window.clearInterval(interval); };
   }, [credentials]);
 
+  const loadVcard = async (file?: File) => {
+    if (!file) return;
+    setConfirmed(false); setError(""); setValue("");
+    if (file.size > 2_048) { setError("Choose a single vCard file up to 2048 bytes. Remove large photos or extra contact fields first."); return; }
+    try {
+      const parsed = NfcVcardSchema.safeParse(await file.text());
+      if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? "Invalid vCard file"); return; }
+      setValue(parsed.data);
+    } catch { setError("Could not read this file. Choose it again or paste the vCard below."); }
+  };
+
   const start = async (operation: "READ" | "WRITE" | "ERASE") => {
     if (!connected) { setError("Connect your NFC device in the Connection tab first."); return; }
     setError("");
     if (operation === "WRITE" && !confirmed) { setError("Confirm that you want to replace the target tag's existing content."); return; }
     if (operation === "ERASE" && !eraseConfirmed) { setError("Confirm that you want to erase the target tag's NDEF content."); return; }
+    if (operation === "WRITE" && recordType === "VCARD") {
+      const vcard = NfcVcardSchema.safeParse(value);
+      if (!vcard.success) { setError(vcard.error.issues[0]?.message ?? "Check the vCard format"); return; }
+    }
     const parsed = NfcUtilitySchema.safeParse(operation === "ERASE" ? { operation, overwriteConfirmed: eraseConfirmed } : operation === "WRITE" ? { operation, recordType, value, overwriteConfirmed: confirmed } : { operation });
     if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? "Check NFC content and replacement confirmation"); return; }
     setBusy(true);
@@ -82,15 +97,16 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
   };
 
   return <section className="nfc-tools">
-    <div className="tools-heading"><div><p className="section-label">NFC TOOLBOX</p><h2>A small workspace for every tag.</h2><p>Read and inspect tags, or write a website link or plain text using your paired phone.</p></div><span className="pill">GENERAL PURPOSE</span></div>
+    <div className="tools-heading"><div><p className="section-label">NFC TOOLBOX</p><h2>A small workspace for every tag.</h2><p>Read and inspect tags, or write a website link, plain text or offline contact using your paired phone.</p></div><span className="pill">GENERAL PURPOSE</span></div>
     {error || syncError ? <p className="tool-error" role="alert">{error || syncError}</p> : null}
     {!connected && <p className="tool-error">No NFC device is online. Open <a href="#connection">Connection</a> to pair your phone or USB-reader bridge.</p>}
     {pending ? <div className="waiting-banner" role="status"><div><strong>{pending.protection ? `${pending.protection.operation === "PROTECT" ? "Enable" : "Remove"} password protection · tap the selected production card` : pending.utility?.operation === "ERASE" ? "Ready to erase · tap ONLY the tag to empty" : pending.utility?.operation === "WRITE" ? "Ready to write · tap the target tag" : "Ready to read · tap a tag"}</strong><small>Keep the Oneinfo companion open. Deadline {new Date(pending.expiresAt).toLocaleTimeString()}.</small></div><button className="secondary" disabled={busy || Boolean(pending.protection && pending.state === "READING")} onClick={() => void cancel()}>Stop waiting</button></div> : null}
     <div className="tool-columns">
       <section className="panel tool-editor"><p className="section-label">01 / INSPECT</p><h2>What's on this tag?</h2><p>Read the UID, NDEF records, capacity, technologies and writable status.</p><button disabled={busy || Boolean(pending)} onClick={() => void start("READ")}>Read NFC tag</button><hr /><p className="section-label">02 / WRITE</p><h2>Put something useful on it.</h2>
         <form onSubmit={(event) => { event.preventDefault(); void start("WRITE"); }}>
-          <label>Content type<select value={recordType} onChange={(event) => { setRecordType(event.target.value); setConfirmed(false); }}><option value="URL">Website link</option><option value="TEXT">Plain text</option></select></label>
-          <label>{recordType === "URL" ? "HTTP or HTTPS link" : "Text content"}<textarea required rows={4} maxLength={2048} value={value} placeholder={recordType === "URL" ? "https://example.com" : "Write a note, product detail or short message…"} onChange={(event) => { setValue(event.target.value); setConfirmed(false); }} /></label>
+          <label>Content type<select value={recordType} onChange={(event) => { setRecordType(event.target.value); setValue(""); setConfirmed(false); setError(""); }}><option value="URL">Website link</option><option value="TEXT">Plain text</option><option value="VCARD">Contact (vCard / .vcf)</option></select></label>
+          {recordType === "VCARD" && <><label>Load a vCard file<input type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" onChange={(event) => { void loadVcard(event.target.files?.[0]); event.target.value = ""; }} /></label><p>Load one .vcf contact or paste its contents below (vCard 2.1, 3.0 or 4.0, with a full name, up to 2048 bytes). The contact is stored directly on the tag for offline reading; it will not update if the client's profile changes. Contact import support varies by phone. This replaces the online link.</p></>}
+          <label>{recordType === "URL" ? "HTTP or HTTPS link" : recordType === "VCARD" ? "vCard contact data" : "Text content"}<textarea required rows={recordType === "VCARD" ? 9 : 4} maxLength={2048} value={value} placeholder={recordType === "URL" ? "https://example.com" : recordType === "VCARD" ? "BEGIN:VCARD\nVERSION:3.0\nFN:Full Name\nN:;Full Name;;;\nTEL:+8801712345678\nEMAIL:name@example.com\nEND:VCARD" : "Write a note, product detail or short message…"} onChange={(event) => { setValue(event.target.value); setConfirmed(false); }} /></label>
           <small>{new TextEncoder().encode(value).length} content bytes · phone checks actual NDEF size against tag capacity</small>
           <label className="overwrite-confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />Replace all existing NDEF records on the tag I tap.</label>
           <button disabled={busy || Boolean(pending) || !confirmed || !value.trim()}>Write &amp; verify tag</button>
@@ -100,6 +116,6 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
         {sessions.length ? sessions.map((session) => <button className={`activity-row ${selected?.id === session.id ? "is-selected" : ""}`} key={session.id} onClick={() => { setSelectedId(session.id); setShowDetails(true); }}><span><strong>{session.protection ? session.protection.operation === "PROTECT" ? "Protect NFC tag" : "Remove NFC protection" : session.utility?.operation === "ERASE" ? "Erase tag" : session.utility?.operation === "WRITE" ? `Write ${session.utility.recordType?.toLowerCase()}` : "Read tag"}</strong><small>{new Date(session.createdAt).toLocaleTimeString()} · {session.result?.uid ?? "Awaiting tag"}</small></span><span className={`pill ${session.state === "COMPLETED" ? "success" : session.state === "FAILED" ? "failure" : ""}`}>{session.state}</span></button>) : <div className="tool-empty"><span>↗</span><h3>Your next tap starts here.</h3><p>Start a read, write or erase from either device. Its result will appear here automatically.</p></div>}
       </section>
     </div>
-    {selected?.result && showDetails ? <><div className="result-actions"><button className="secondary" onClick={() => void navigator.clipboard.writeText(JSON.stringify(selected.result, null, 2)).then(() => onMessage("Tag result copied.")).catch(() => onMessage("Clipboard unavailable. Use Export JSON."))}>Copy result</button><button className="secondary" onClick={exportResult}>Export JSON</button></div>{selected.result.errorCode ? <p className="tool-error" role="alert">{selected.result.errorCode}</p> : null}<NfcInspector result={selected.result} onClose={() => setShowDetails(false)} /></> : null}
+    {selected?.result && showDetails ? <><div className="result-actions"><button className="secondary" onClick={() => void navigator.clipboard.writeText(JSON.stringify(selected.result, null, 2)).then(() => onMessage("Tag result copied.")).catch(() => onMessage("Clipboard unavailable. Use Export JSON."))}>Copy result</button><button className="secondary" onClick={exportResult}>Export JSON</button></div>{selected.result.errorCode ? <p className="tool-error" role="alert">{selected.result.errorCode === "UPDATE_ANDROID_APP_FOR_VCARD" ? "Install Oneinfo companion 0.4.0 or newer on the phone, then retry. No tag was changed." : selected.result.errorCode}</p> : null}<NfcInspector result={selected.result} onClose={() => setShowDetails(false)} /></> : null}
   </section>;
 }

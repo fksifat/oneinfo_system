@@ -15,6 +15,15 @@ describe("trust boundary validation", () => {
     const note = "  বাংলা NFC test\nSecond line  ";
     expect(NfcUtilitySchema.parse({ operation: "WRITE", recordType: "TEXT", value: note, overwriteConfirmed: true })).toMatchObject({ value: note });
   });
+  it("accepts one offline vCard, normalizes line endings and rejects invalid, oversized or unconfirmed writes", () => {
+    const value = "BEGIN:VCARD\nVERSION:3.0\nFN:বাংলা Contact\nTEL:+8801712345678\nEND:VCARD";
+    const input = { operation: "WRITE", recordType: "VCARD", value, overwriteConfirmed: true };
+    expect(NfcUtilitySchema.parse(input)).toMatchObject({ value: value.replaceAll("\n", "\r\n") + "\r\n" });
+    expect(NfcUtilitySchema.safeParse({ ...input, overwriteConfirmed: false }).success).toBe(false);
+    for (const invalid of ["https://example.com", value + "\n" + value, value.replace("FN:বাংলা Contact", "FN:"), value.replace("3.0", "9.0"), value.replace("বাংলা Contact", "ব".repeat(1000))]) {
+      expect(NfcUtilitySchema.safeParse({ ...input, value: invalid }).success).toBe(false);
+    }
+  });
   it("accepts named batches with spaces and keeps invalid codes out", () => {
     const batch = { batchCode: "  BATCH-20261122-Oneinfo Signature  ", productVariantId: "CARD", quantity: 10 };
     expect(CreateBatchSchema.parse(batch).batchCode).toBe("BATCH-20261122-Oneinfo Signature");

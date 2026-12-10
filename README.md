@@ -268,6 +268,12 @@ scripts/smoke-test.mjs      End-to-end API verification
 compose.yaml                Local PostgreSQL service
 ```
 
+## Manual offline contacts on NFC tags
+
+In Production Console → **NFC tools**, choose **Contact (vCard / .vcf)** under Content type. Load one `.vcf` file or paste one vCard (version 2.1, 3.0 or 4.0, with a full name). Confirm replacement and choose **Write & verify tag**, then tap the tag against the paired phone with the Oneinfo companion open. Companion **0.4.0 or newer** is required; older clients are blocked from vCard write tasks before touching a tag.
+
+The phone writes a UTF-8 `text/vcard` NDEF MIME record and checks the saved contact bytes. It checks actual tag capacity; the console accepts up to 2048 UTF-8 bytes, and smaller tags may require fewer fields. Remove embedded photos and unnecessary fields. Offline contact import depends on the receiving phone's NFC/contact support. This replaces the online URL on that tag; it does not provide automatic online/offline switching. Contact details are a static snapshot and do not update with the cloud profile. These utility writes do not alter production jobs or approve QC. NFC rewrite protection must be removed with the saved password before changing protected tags.
+
 ## Client activation, signup and public card profiles
 
 New storefront orders keep their invoice number, but use **order secret activation** (`ORDER_SECRET`) rather than preassigning a physical QR.

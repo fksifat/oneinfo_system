@@ -80,6 +80,28 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
   }
   const confirm = (id: string) => request(`/api/v1/production/batches/${id}/confirm-print`, { confirmed: true });
 
+  it("loads offline vCards only on compatible phones and verifies the MIME payload", async () => {
+    const pairing = await request("/api/v1/local-nfc/pairings", {});
+    const paired = await request("/api/v1/local-nfc/devices/pair", { pairingCode: pairing.pairingCode, deviceName: "vCard phone" });
+    const deviceHeaders = { "x-oneinfo-device-token": paired.deviceToken };
+    const value = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Offline Contact\r\nTEL:+8801712345678\r\nEND:VCARD\r\n";
+    const create = () => request("/api/v1/local-nfc/utility-sessions", { operation: "WRITE", recordType: "VCARD", value, overwriteConfirmed: true });
+    const old = await create();
+    expect((await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next", headers: deviceHeaders })).json()).toEqual({ task: null });
+    expect(await request(`/api/v1/local-nfc/read-sessions/${old.id}`)).toMatchObject({ state: "FAILED", result: { errorCode: "UPDATE_ANDROID_APP_FOR_VCARD" } });
+    for (const mode of ["valid", "wrong-mime", "wrong-bytes"] as const) {
+      const session = await create();
+      const task = await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next?vcard=1", headers: deviceHeaders });
+      expect(task.json()).toMatchObject({ sessionId: session.id, utility: { recordType: "VCARD", value } });
+      const result = await app.inject({ method: "POST", url: `/api/v1/local-nfc/device/read-tasks/${session.id}/result`, headers: deviceHeaders,
+        payload: { uid: "AABBCCDD", techList: ["Ndef"], ndefFormatted: true, records: [{ tnf: mode === "wrong-mime" ? 1 : 2,
+          type: mode === "wrong-mime" ? "T" : "text/vcard", payloadText: value, payloadHex: Buffer.from(mode === "wrong-bytes" ? "other contact" : value).toString("hex") }] } });
+      expect(result.statusCode).toBe(200);
+      expect(result.json().state).toBe(mode === "valid" ? "COMPLETED" : "FAILED");
+    }
+    expect(await client.db.select().from(schema.cards)).toHaveLength(0);
+  });
+
   it("keeps protection keys private and records protection only after the assigned phone verifies the matching card", async () => {
     const card = await readyForClaim();
     const input = { cardId: card.id, operation: "PROTECT", keyHex: "49C26785A1FE", confirmed: true };
