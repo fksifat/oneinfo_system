@@ -11897,10 +11897,6 @@ fieldset.studio-social-fieldset:has(.studio-platform-popover) {
 .production-controls { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin:0 0 18px; }
 .production-controls label { display:grid; gap:6px; flex:1 1 220px; min-width:0; font-size:.85rem; font-weight:600; }
 .production-controls input,.production-controls select { width:100%; min-width:0; }
-.card-purpose-control { display:grid; gap:6px; flex:1 1 300px; min-width:0; font-size:.85rem; font-weight:600; }
-#card-purpose-filter { display:flex; flex-wrap:wrap; gap:6px; }
-#card-purpose-filter button { flex:1 1 auto; white-space:nowrap; }
-#card-purpose-filter button[aria-pressed="true"] { background:var(--ink); color:var(--paper); border-color:var(--ink); }
 
 .production-lookup { margin-bottom:18px; }
 .production-lookup summary { cursor:pointer; padding:10px 0; font-weight:600; }

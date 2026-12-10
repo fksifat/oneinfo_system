@@ -445,12 +445,12 @@ try {
         await reload();await until(`document.querySelector('.selected-production-card')?.textContent.includes('Marked as promotional')`);
         await inspect('production-promotional-card-'+width);
         await command('Page.navigate',{url:'http://127.0.0.1:5174/#cards'});
-        await until(`!!document.querySelector('#card-purpose-filter')`);await click('Promotional cards');
+        await until(`!!document.querySelector('.production-controls select')`);await set('.production-controls select','PROMOTIONAL');
         await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table')?.textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
-        assert.equal(await evaluate(`document.querySelector('#card-purpose-filter button[aria-pressed="true"]').textContent`),'Promotional cards');
-        await click('Regular stock');await until(`!!document.querySelector('table')&&!document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
-        await click('All cards');await until(`document.querySelectorAll('table tbody tr').length>1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
-        await click('Promotional cards');await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        assert.equal(await evaluate(`document.querySelector('.production-controls select').selectedOptions[0].textContent`),'Promotional cards');
+        await set('.production-controls select','NOT_READY');await until(`!!document.querySelector('table')&&!document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await set('.production-controls select','');await until(`document.querySelectorAll('table tbody tr').length>1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await set('.production-controls select','PROMOTIONAL');await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
         await click('Generate secret code');await until(`!!document.querySelector('.activation-code-control .private-code')`);
         assert.equal((await connection.db.select().from(schema.cards).where(eq(schema.cards.id,promoCard.id)))[0].inventoryStatus,'RESERVED');
         await until(`document.querySelector('table')?.textContent.includes('RESERVED')`);
