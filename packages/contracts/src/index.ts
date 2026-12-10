@@ -64,10 +64,22 @@ export const NfcProtectionSchema = z.object({
     .refine(value => !["FFFFFFFFFFFF", "000000000000", "A0A1A2A3A4A5", "D3F7D3F7D3F7"].includes(value), "Choose a private key, not a default NFC key"),
   confirmed: z.literal(true),
 });
+export const NfcVcardSchema = z.string().max(2_048)
+  .transform(value => value.replace(/^\uFEFF/, "").trim().replace(/\r\n|\r|\n/g, "\r\n") + "\r\n")
+  .refine(value => new TextEncoder().encode(value).length <= 2_048, "Keep the vCard within 2048 UTF-8 bytes")
+  .refine(value => {
+    const lines = value.trim().split("\r\n");
+    return lines[0] === "BEGIN:VCARD" && lines.at(-1) === "END:VCARD" &&
+      lines.filter(line => line === "BEGIN:VCARD").length === 1 && lines.filter(line => line === "END:VCARD").length === 1 &&
+      lines.filter(line => /^VERSION:/.test(line)).length === 1 && lines.some(line => /^VERSION:(2\.1|3\.0|4\.0)$/.test(line)) &&
+      lines.some(line => /^FN(?:;[^:]*)?:.+/.test(line) && line.slice(line.indexOf(":") + 1).trim().length > 0) && !value.includes("\0");
+  }, "Load one vCard with BEGIN:VCARD, VERSION:2.1, 3.0 or 4.0, a full name (FN), and END:VCARD");
+
 export const NfcUtilitySchema = z.union([
   z.object({ operation: z.literal("READ") }),
   z.object({ operation: z.literal("ERASE"), overwriteConfirmed: z.literal(true) }),
   z.object({ operation: z.literal("WRITE"), recordType: z.literal("URL"), value: HttpUrlSchema, overwriteConfirmed: z.literal(true) }),
+  z.object({ operation: z.literal("WRITE"), recordType: z.literal("VCARD"), value: NfcVcardSchema, overwriteConfirmed: z.literal(true) }),
   z.object({ operation: z.literal("WRITE"), recordType: z.literal("TEXT"), value: z.string().min(1).max(2_048).refine((value) => value.trim().length > 0, "Enter text to write"), overwriteConfirmed: z.literal(true) }),
 ]);
 export type NfcUtilityInput = z.infer<typeof NfcUtilitySchema>;

@@ -378,7 +378,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                     setStatus("Ready to write. Hold the NFC card against the phone.")
                     return@scheduleWithFixedDelay
                 }
-                val readResponse = request("GET", "/device/read-tasks/next")
+                val readResponse = request("GET", "/device/read-tasks/next?vcard=1")
                 if (generation != connectionGeneration) return@scheduleWithFixedDelay
                 if (!readResponse.isNull("sessionId")) {
                     acceptUtility(readResponse)
@@ -658,7 +658,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 val record = when (task.recordType) {
                     "EMPTY" -> NdefRecord(NdefRecord.TNF_EMPTY, byteArrayOf(), byteArrayOf(), byteArrayOf())
                     "TEXT" -> NdefRecord.createTextRecord("en", value)
-                    else -> NdefRecord.createUri(value)
+                    "VCARD" -> NdefRecord.createMime("text/vcard", value.toByteArray(Charsets.UTF_8))
+                    "URL" -> NdefRecord.createUri(value)
+                    else -> throw IllegalStateException("UNSUPPORTED_RECORD_TYPE")
                 }
                 val message = NdefMessage(arrayOf(record))
                 val ndef = Ndef.get(tag)
@@ -676,7 +678,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 }
                 val body = inspectTag(tag)
                 val saved = body.getJSONArray("records")
-                val readback = if (saved.length() == 1) saved.getJSONObject(0).optString(if (task.recordType == "TEXT") "payloadText" else "uri") else ""
+                val readback = if (saved.length() == 1) saved.getJSONObject(0).optString(if (task.recordType == "TEXT" || task.recordType == "VCARD") "payloadText" else "uri") else ""
                 if (task.recordType == "EMPTY") {
                     val empty = saved.length() == 1 && saved.getJSONObject(0).getInt("tnf") == 0 && saved.getJSONObject(0).getString("payloadHex").isEmpty()
                     if (!empty) body.put("errorCode", "ERASE_READBACK_MISMATCH")
@@ -705,6 +707,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 val encoding = if (payload[0].toInt() and 0x80 != 0) Charsets.UTF_16 else Charsets.UTF_8
                 result.put("payloadText", payload.copyOfRange(languageLength + 1, payload.size).toString(encoding))
             }
+        }
+        if (record.tnf == NdefRecord.TNF_MIME_MEDIA && type.lowercase() in listOf("text/vcard", "text/x-vcard")) {
+            result.put("payloadText", payload.toString(Charsets.UTF_8))
         }
         return result
     }
