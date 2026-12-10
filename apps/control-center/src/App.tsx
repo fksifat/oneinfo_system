@@ -83,6 +83,7 @@ interface Card {
   customerAccountId: string | null;
   companyId: string | null;
   claimedAt: string | null;
+  isPromotional: boolean;
   lifecycleStatus: string;
   qrStatus: string;
   nfcStatus: string;
@@ -262,6 +263,7 @@ export function App() {
   const [cardPages, setCardPages] = useState(1);
   const [moreCards, setMoreCards] = useState(false);
   const [inventoryFilter, setInventoryFilter] = useState("");
+  const [cardPurpose, setCardPurpose] = useState("");
   const [printFilter, setPrintFilter] = useState("all");
   const [stationFilter, setStationFilter] = useState("all");
   const [draftProfiles, setDraftProfiles] = useState(false);
@@ -340,7 +342,7 @@ export function App() {
           const items: CardRow[] = [];
           let hasMore = true;
           for (let page = 0; page < cardPages && hasMore; page++) {
-            const response = await read<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" && inventoryFilter ? `&status=${inventoryFilter}` : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`);
+            const response = await read<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" && inventoryFilter ? `&status=${inventoryFilter}` : ""}${cardPurpose ? `&purpose=${cardPurpose}` : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`);
             items.push(...response.items); hasMore = response.hasMore;
           }
           return { items, hasMore };
@@ -369,7 +371,7 @@ export function App() {
       window.clearTimeout(deadline);
       if (refreshRequest.current === request) refreshRequest.current = undefined;
     }
-  }, [token, cardPages, listPage, listQuery, view, dashboardView, draftProfiles, inventoryFilter, printFilter]);
+  }, [token, cardPages, listPage, listQuery, view, dashboardView, draftProfiles, inventoryFilter, cardPurpose, printFilter]);
 
   useEffect(() => {
     void refresh();
@@ -634,12 +636,14 @@ export function App() {
             <div className="production-controls">
               <label>Search cards<input type="search" maxLength={120} value={search} placeholder="Card code, link, client or batch" onChange={e => setSearch(e.target.value)} /></label>
               {view === "cards" && <label>Stock status<select value={inventoryFilter} onChange={e => { setInventoryFilter(e.target.value); setCardPages(1); }}><option value="">All stock</option><option value="NOT_READY">NFC / QC needed</option><option value="SALEABLE">Ready stock</option><option value="RESERVED">Reserved</option><option value="DISPATCHED">Dispatched</option></select></label>}
+              <div className="card-purpose-control"><span id="card-purpose-label">Card purpose</span><div id="card-purpose-filter" role="group" aria-labelledby="card-purpose-label">{[["", "All cards"], ["regular", "Regular stock"], ["promotional", "Promotional cards"]].map(([value, label]) => <button type="button" className="quiet" key={value} aria-pressed={cardPurpose === value} onClick={() => { setCardPurpose(value!); setCardPages(1); }}>{label}</button>)}</div></div>
               <a href={view === "cards" ? "#assigned" : "#cards"} className="action-pill-link">{view === "cards" ? "View assigned cards" : "View available inventory"}</a>
             </div>
             <details className="production-lookup"><summary>Find a card across all batches and orders</summary><CardLookup token={token} /></details>
             <DataPanel
+              className="inventory-table"
               title={view === "assigned" ? "Assigned client cards" : "Unassigned printed QR stock"}
-              emptyText={search || (view === "cards" && inventoryFilter) ? "No cards match these filters." : view === "assigned" ? "No cards have been assigned to a client yet." : "No unassigned printed stock. Create and confirm a batch in the production console."}
+              emptyText={search || cardPurpose || (view === "cards" && inventoryFilter) ? "No cards match these filters." : view === "assigned" ? "No cards have been assigned to a client yet." : "No unassigned printed stock. Create and confirm a batch in the production console."}
               columns={["Card / QR", "Profile", "QR", "NFC", "QC", view === "assigned" ? "Card state" : "Inventory", view === "assigned" ? "Ownership" : "Next step"]}
               rows={cards.filter(({ card }) => Boolean(card.profileId || card.customerAccountId || card.companyId || card.claimedAt) === (view === "assigned")).map(({ card, profileName, imageData, activationCodeIssuedAt }) => [
                 <div key={card.id} className="card-qr-cell">
@@ -657,6 +661,7 @@ export function App() {
                       <code>{card.publicSlug}</code>
                       <span className="external-glyph" aria-hidden="true">↗</span>
                     </a>
+                    {card.isPromotional && <span className="table-status-pill is-good">Promotional</span>}
                     <div className="card-cell-actions">
                       <CardPassport cardId={card.id} token={token} />
                     </div>
@@ -680,7 +685,7 @@ export function App() {
                 <StatusBadge key="nfc" value={card.nfcStatus} />,
                 <StatusBadge key="qc" value={card.qcStatus} />,
                 <StatusBadge key="inv" value={view === "assigned" ? card.lifecycleStatus : card.inventoryStatus} />,
-                view === "assigned" ? <span key="ownership" className="table-status-pill is-good">{card.companyId ? "Company assigned" : "Client assigned"}</span> : activationCodeIssuedAt ? <details key="legacy"><summary>Existing card code</summary><ActivationCode cardId={card.id} slug={card.publicSlug} token={token} issued claimed={false} ready={card.qcStatus === "PASSED"} /></details> : card.qcStatus === "PASSED" ? <a key="next" href="#orders">Use order secret slip</a> : <a key="next" href={workstationLink(card.batchId, card.id)} target="_blank" rel="noreferrer">{card.nfcStatus === "WRITTEN" ? "Complete QC" : "Write NFC"} ↗</a>
+                view === "assigned" ? <span key="ownership" className="table-status-pill is-good">{card.companyId ? "Company assigned" : "Client assigned"}</span> : card.isPromotional && card.qcStatus === "PASSED" ? <ActivationCode key={card.id} cardId={card.id} slug={card.publicSlug} token={token} issued={Boolean(activationCodeIssuedAt)} claimed={false} ready /> : activationCodeIssuedAt ? <details key={card.id}><summary>Existing card code</summary><ActivationCode cardId={card.id} slug={card.publicSlug} token={token} issued claimed={false} ready={card.qcStatus === "PASSED"} /></details> : card.qcStatus === "PASSED" ? <a key="next" href="#orders">Use order secret slip</a> : <a key="next" href={workstationLink(card.batchId, card.id)} target="_blank" rel="noreferrer">{card.nfcStatus === "WRITTEN" ? "Complete QC" : "Write NFC"} ↗</a>
               ])}
             />
             {moreCards && (
@@ -994,8 +999,8 @@ function Empty({ title, text, action, onAction }: { title: string; text: string;
   return <div className="empty-state"><span>◎</span><h2>{title}</h2><p>{text}</p><button onClick={onAction}>{action}</button></div>;
 }
 
-function DataPanel({ title, columns, rows, emptyText = "No records yet" }: { title: string; columns: string[]; rows: ReactNode[][]; emptyText?: string }) {
-  return <section className="panel table-panel"><div className="panel-head"><div><p className="eyebrow">SYSTEM RECORDS</p><h2>{title}</h2></div><span>{rows.length} record{rows.length === 1 ? "" : "s"}</span></div><div className="data-table" role="region" aria-label={title} tabIndex={0}><table aria-label={title}><thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>{rows.length === 0 ? <p className="empty">{emptyText}</p> : null}</section>;
+function DataPanel({ title, columns, rows, emptyText = "No records yet", className = "" }: { title: string; columns: string[]; rows: ReactNode[][]; emptyText?: string; className?: string }) {
+  return <section className={`panel table-panel ${className}`}><div className="panel-head"><div><p className="eyebrow">SYSTEM RECORDS</p><h2>{title}</h2></div><span>{rows.length} record{rows.length === 1 ? "" : "s"}</span></div><div className="data-table" role="region" aria-label={title} tabIndex={0}><table aria-label={title}><thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell}</td>)}</tr>)}</tbody></table></div>{rows.length === 0 ? <p className="empty">{emptyText}</p> : null}</section>;
 }
 
 function ProfileEditor({ token, value, setValue, onClose, onSave, busy, error }: {

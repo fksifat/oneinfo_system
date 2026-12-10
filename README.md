@@ -188,6 +188,12 @@ Admin → **Cards & inventory** lists only unassigned, print-confirmed cards. On
 
 Administrators and inventory managers can remove unused stock from the Production Console: **Delete batch** removes every eligible unused card, keeping assigned/reserved cards and cards with claimed production jobs; **Delete QR & link** removes the selected card. Type the exact batch code or public card ID in the confirmation dialog. Deleting the last card removes its empty batch. Confirmed stock disappears from Admin inventory and owned Oneinfo card links stop resolving; external URLs and physical tags/printed copies are unaffected. Removal is atomic and retains an audit entry. Any order allocation, client/company ownership, reserved/dispatched status or claimed production job blocks that card’s deletion; batch deletion skips protected cards and reports how many were kept. Remaining cards keep their print confirmation and the batch quantity adjusts automatically. Finish the current production operation before deleting claimed stock.
 
+### Promotional cards without a website order
+
+In Production, choose an unassigned Oneinfo card from a print-confirmed batch and click **Mark as promotional**. The card is set aside from normal order allocation; this does not bypass NFC writing or final QC. Assigned/reserved cards, external links, order allocations and cards with existing activation codes cannot be marked. Production operators, inventory managers and super administrators can mark cards; only inventory managers and super administrators can issue secret codes.
+
+In Admin → **Cards & inventory**, click **Promotional cards** under **Card purpose**. After NFC/QC completion, click **Generate secret code**, then copy the code or print its private slip. It is shown once; replacing a lost code invalidates the old one. The recipient scans that specific card, enters its code, and completes the existing signup/profile flow. On activation, it moves to **Assigned cards** and retains its Promotional badge. No website order, payment, or temporary order profile is created. Migration `0029_promotional_cards` adds a default-false flag, preserving existing cards, links and activation codes.
+
 The phone needs the latest companion APK after an app update. PostgreSQL backups include QR images and saved scan evidence; back up the workstation's `.oneinfo/nfc-state.bin` and `.oneinfo/lan-identity.json` separately to retain phone pairing and local operation state.
 
 ### Password protection for MIFARE Classic production cards

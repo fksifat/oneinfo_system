@@ -380,12 +380,15 @@ try {
         assert.equal(await evaluate(`document.activeElement.textContent.trim()`),'Delete batch');
       }
       if(label==='Production'&&width===1440){
-        await fill('Batch code','UI-BULK');await fill('Number of cards','3');await click('Create batch');await until(`document.querySelector('.batch-toolbar select')?.selectedOptions[0]?.textContent.includes('UI-BULK')&&!!document.querySelector('.selected-production-card')`);
+        await fill('Batch code','Invalid / batch');await click('Create batch');
+        await until(`document.querySelector('.production-desk [role=alert]')?.textContent.includes('Batch code can contain')`);
+        console.log('Invalid batch name shows a specific validation error PASS');
+        await fill('Batch code','UI BULK');await fill('Number of cards','3');await click('Create batch');await until(`document.querySelector('.batch-toolbar select')?.selectedOptions[0]?.textContent.includes('UI BULK')&&!!document.querySelector('.selected-production-card')`);
         const selectedBatch=await evaluate(`document.querySelector('.batch-toolbar select').value`);assert.equal(await evaluate(`new URL(location.href).searchParams.get('batch')`),selectedBatch);await reload();await until(`document.querySelector('.batch-toolbar select')?.value===${JSON.stringify(selectedBatch)}&&!!document.querySelector('.selected-production-card')`);
         assert.equal(await evaluate(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Download all SVG + EPS (ZIP)').disabled`),true);
         await click('Generate all QR codes');await until(`document.querySelectorAll('.production-card-list button').length===3&&[...document.querySelectorAll('.production-card-list small')].every(e=>e.textContent.includes('QR ready'))`);
         await evaluate(`window.__qrArchive=null;window.__qrDownload='';const makeUrl=URL.createObjectURL.bind(URL);URL.createObjectURL=blob=>{window.__qrArchive=blob;return makeUrl(blob)};const nativeClick=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){window.__qrDownload=this.download;return nativeClick.call(this)}`);
-        await click('Download all SVG + EPS (ZIP)');await until(`!!window.__qrArchive&&window.__qrDownload==='UI-BULK-qr-svg-eps.zip'&&![...document.querySelectorAll('button')].find(b=>b.textContent==='Generate all QR codes').disabled`);
+        await click('Download all SVG + EPS (ZIP)');await until(`!!window.__qrArchive&&window.__qrDownload==='UI_BULK-qr-svg-eps.zip'&&![...document.querySelectorAll('button')].find(b=>b.textContent==='Generate all QR codes').disabled`);
         assert.deepEqual(await evaluate(`window.__qrArchive.arrayBuffer().then(buffer=>{const v=new DataView(buffer);return [v.getUint32(0,true),v.getUint16(buffer.byteLength-12,true)]})`),[0x04034b50,6]);
         const vectorZip=(await app.inject({url:`/api/v1/production/batches/${selectedBatch}/qr-export.zip`,headers})).rawPayload;
         const svgStart=30+vectorZip.readUInt16LE(26),svgBytes=inflateRawSync(vectorZip.subarray(svgStart,svgStart+vectorZip.readUInt32LE(18)));
@@ -431,6 +434,35 @@ try {
         assert.equal((await app.inject({url:'/api/v1/admin/batches/'+bulkId+'/reprint',headers})).statusCode,404);
         assert.equal(bulkRows.length,3);
         console.log('Production deletion confirmation/cancel, single QR removal, full confirmed batch removal and Admin sync PASS');
+        const promoBatch=await api('/api/v1/production/batches',{batchCode:'PROMOTIONAL-UI-QA',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
+        await api(`/api/v1/production/batches/${promoBatch.id}/generate-qr`,{},headers);
+        await api(`/api/v1/production/batches/${promoBatch.id}/confirm-print`,{confirmed:true},headers);
+        const [promoCard]=await connection.db.select().from(schema.cards).where(eq(schema.cards.batchId,promoBatch.id));
+        await connection.db.update(schema.cards).set({nfcStatus:'WRITTEN',qcStatus:'PASSED',lifecycleStatus:'QC_PASSED',inventoryStatus:'SALEABLE'}).where(eq(schema.cards.id,promoCard.id));
+        await command('Page.navigate',{url:`http://127.0.0.1:5173/?batch=${promoBatch.id}#production`});
+        await until(`document.querySelector('.selected-production-card')?.textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('Mark as promotional');await until(`document.querySelector('.selected-production-card')?.textContent.includes('Marked as promotional')`);
+        await reload();await until(`document.querySelector('.selected-production-card')?.textContent.includes('Marked as promotional')`);
+        await inspect('production-promotional-card-'+width);
+        await command('Page.navigate',{url:'http://127.0.0.1:5174/#cards'});
+        await until(`!!document.querySelector('#card-purpose-filter')`);await click('Promotional cards');
+        await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table')?.textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        assert.equal(await evaluate(`document.querySelector('#card-purpose-filter button[aria-pressed="true"]').textContent`),'Promotional cards');
+        await click('Regular stock');await until(`!!document.querySelector('table')&&!document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('All cards');await until(`document.querySelectorAll('table tbody tr').length>1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('Promotional cards');await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('Generate secret code');await until(`!!document.querySelector('.activation-code-control .private-code')`);
+        assert.equal((await connection.db.select().from(schema.cards).where(eq(schema.cards.id,promoCard.id)))[0].inventoryStatus,'RESERVED');
+        await until(`document.querySelector('table')?.textContent.includes('RESERVED')`);
+        const promoLayout=await evaluate(`(()=>{const box=document.querySelector('.private-code').getBoundingClientRect(),table=document.querySelector('.inventory-table .data-table').getBoundingClientRect();return {codeRight:box.right,tableRight:table.right,passportHeight:document.querySelector('.card-cell-actions button').getBoundingClientRect().height}})()`);
+        assert.ok(promoLayout.codeRight<=promoLayout.tableRight+1,'Promotional secret code is clipped');
+        assert.ok(promoLayout.passportHeight<40,'Passport action wraps vertically');
+
+        await inspect('admin-promotional-secret-'+width);
+        console.log('Promotional designation in Production, refresh persistence, Admin filtering and secret-code generation PASS');
+        await command('Page.navigate',{url:`http://127.0.0.1:5173/?batch=${promoBatch.id}#production`});
+        await until(`!!document.querySelector('.workspace-nav')`);
+
       }
       if(label==='Connection'){
         expirePairingSoon=width===1440;

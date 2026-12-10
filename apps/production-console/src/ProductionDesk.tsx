@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { CreateBatchSchema } from "@oneinfo/contracts";
 import { api, type Credentials } from "./api.js";
 import { NfcProtection } from "./NfcProtection.js";
 
@@ -7,6 +8,8 @@ interface ProductionCard {
   id: string; publicSlug: string; canonicalUrl: string; qrStatus: string; nfcStatus: string; qcStatus: string;
   imageData: string | null; printChecked: boolean; verification: { camera: boolean; nfc: boolean; cameraResult?: string; nfcResult?: string }; jobs: Job[];
   writeProtection?: string | null;
+  isPromotional: boolean; profileId: string | null; customerAccountId: string | null; companyId: string | null;
+  claimedAt: string | null; inventoryStatus: string; lifecycleStatus: string;
 }
 interface Batch { id: string; batchCode: string; plannedQuantity: number; printConfirmedAt: string | null; cards: ProductionCard[] }
 type ExpectedCard = { cardId: string; slug: string; expiresAt: number };
@@ -36,6 +39,7 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
   const [checkError, setCheckError] = useState("");
   const [batchCode, setBatchCode] = useState(`BATCH-${new Date().toLocaleDateString("en-CA").replaceAll("-", "")}-${Date.now().toString(36).slice(-4)}`);
   const [quantity, setQuantity] = useState(10);
+  const [createError, setCreateError] = useState("");
   const [links, setLinks] = useState("");
   const [printCards, setPrintCards] = useState<ProductionCard[]>([]);
   const [labelWidth, setLabelWidth] = useState(55);
@@ -149,7 +153,7 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
       if (pending) return;
       pending = true;
       try {
-        const result = await api<{ printConfirmedAt: string | null; items: Pick<ProductionCard, "id" | "qrStatus" | "nfcStatus" | "qcStatus" | "printChecked" | "verification" | "writeProtection">[] }>(
+        const result = await api<{ printConfirmedAt: string | null; items: Pick<ProductionCard, "id" | "qrStatus" | "nfcStatus" | "qcStatus" | "printChecked" | "verification" | "writeProtection" | "isPromotional" | "profileId" | "customerAccountId" | "companyId" | "claimedAt" | "inventoryStatus" | "lifecycleStatus">[] }>(
           `/api/v1/production/batches/${batchId}/verification-status`, {}, credentials);
         if (disposed) return;
         setBatch((current) => current?.id === batchId ? { ...current, plannedQuantity: result.items.length, printConfirmedAt: result.printConfirmedAt, cards: current.cards.filter(card => result.items.some(item => item.id === card.id)).map((card) => ({ ...card, ...result.items.find((item) => item.id === card.id) })) } : current);
@@ -201,16 +205,30 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
     finally { onBusy(false); }
   };
 
-  const createBatch = () => run(async () => {
+  const createBatch = () => {
+    setCreateError("");
     const urls = links.split(/\r?\n/).map((link) => link.trim()).filter(Boolean);
-    const created = await api<Batch>("/api/v1/production/batches", { method: "POST", body: JSON.stringify({
+    const input = CreateBatchSchema.safeParse({
       batchCode, productVariantId: "ONEINFO-NFC-CARD", quantity: urls.length || quantity, ...(urls.length ? { links: urls } : {}),
-    }) }, credentials);
-    setBatchId(created.id);
-    setBatch(null);
-    setSelectedId("");
-    return `Created ${created.batchCode}. Generate its QR images next.`;
-  });
+    });
+    if (!input.success) {
+      setCreateError(input.error.issues.map(issue => `${issue.path.join(".")}: ${issue.message}`).join(". "));
+      return;
+    }
+    return run(async () => {
+      let created: Batch;
+      try {
+        created = await api<Batch>("/api/v1/production/batches", { method: "POST", body: JSON.stringify(input.data) }, credentials);
+      } catch (error) {
+        setCreateError(error instanceof Error ? error.message : "Could not create batch");
+        throw error;
+      }
+      setBatchId(created.id);
+      setBatch(null);
+      setSelectedId("");
+      return `Created ${created.batchCode}. Generate its QR images next.`;
+    });
+  };
 
   const generate = (card?: ProductionCard) => run(async () => {
     if (!batch) throw new Error("Select a batch first");
@@ -291,11 +309,13 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
       <div className="desk-heading"><div><p className="section-label">PRODUCTION WORKSPACE</p><h2>Generate → print → load NFC → final QC</h2></div><span className="desk-badge">PRODUCTION DESK</span></div>
       <p>Create a batch and print its QR codes here. On the phone, scan each printed QR to detect its batch and card, choose Load to NFC, then scan QR and NFC again for final QC approval.</p>
       <form className="batch-create" onSubmit={(event) => { event.preventDefault(); void createBatch(); }}>
-        <label>Batch code<input required value={batchCode} onChange={(event) => setBatchCode(event.target.value)} /></label>
+        <label>Batch code<input required minLength={3} maxLength={64} aria-describedby="batch-code-help" value={batchCode} onChange={(event) => setBatchCode(event.target.value)} /></label>
         <label>Number of cards<input type="number" min="1" max="1000" required value={quantity} disabled={Boolean(links.trim())} onChange={(event) => setQuantity(Number(event.target.value))} /></label>
         <button disabled={busy}>Create batch</button>
         <details><summary>Use your own links</summary><label>One unique HTTP(S) URL per card<textarea rows={4} value={links} onChange={(event) => setLinks(event.target.value)} placeholder="https://your-domain.com/card-1&#10;https://your-domain.com/card-2" /></label><small>Leave empty to generate unique card URLs from the configured card domain. Pasted links determine the quantity.</small></details>
       </form>
+      <small id="batch-code-help">Batch code: 3–64 characters. Letters, numbers, spaces, hyphens and underscores are allowed.</small>
+      {createError && <p role="alert">{createError}</p>}
       <div className="batch-toolbar"><label>Production batch<select value={batchId} disabled={busy} onChange={(event) => { if (event.target.value === batchId) return; setBatchId(event.target.value); setBatch(null); setSelectedId(""); localStorage.setItem("oneinfo.production.batch", event.target.value); }}><option value="">Choose a batch</option>{batches.map((item) => <option key={item.id} value={item.id}>{item.batchCode} · {item.plannedQuantity} cards</option>)}</select></label><button disabled={busy || !batch} onClick={() => void generate()}>Generate all QR codes</button><button className="secondary" disabled={busy || !batch?.cards.length || batch.cards.some(card => card.qrStatus !== "GENERATED")} onClick={() => void downloadBatch()}>Download all SVG + EPS (ZIP)</button><button className="secondary" disabled={busy} onClick={() => void refresh().catch((error: Error) => { setBatchError(error.message); onMessage(error.message); })}>Refresh batch</button><button className="danger-button" disabled={busy || !batch} onClick={() => batch && setDeleteTarget({ batchId: batch.id, label: batch.batchCode, quantity: batch.cards.length })}>Delete batch</button></div>
       {batch ? <>
         {batch.cards.some((card) => { const host = new URL(card.canonicalUrl).hostname; return host.endsWith(".example") || ["localhost", "127.0.0.1", "[::1]"].includes(host); }) ? <p className="domain-warning">This batch uses local or placeholder links. Local activation pages need the Admin/customer app running on port 5174. Configure your hosted card domain before printing cards for client delivery; saved QR/NFC links do not change afterward.</p> : null}
@@ -312,6 +332,17 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
               {checkError && <p role="alert">{checkError}</p>}
             </div>
             <div className="actions"><button disabled={busy || Boolean(selected.imageData)} onClick={() => void generate(selected)}>Generate QR</button>{selected.imageData ? <button className="secondary" disabled={busy} onClick={() => void downloadPng(selected)}>Download PNG</button> : null}<button className="danger-button" disabled={busy} onClick={() => setDeleteTarget({ batchId: batch.id, cardId: selected.id, label: selected.publicSlug, quantity: 1 })}>Delete QR & link</button></div>
+            <div className="verification-controls">
+              <strong>Promotional card</strong>
+              {selected.isPromotional ? <p role="status">Marked as promotional. This card is excluded from order stock. After NFC writing and QC, generate its secret code in Admin → Cards & inventory → Card purpose: Promotional.</p> : <>
+                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient activates it with its own secret code.</p>
+                <button className="secondary" disabled={busy || !batch.printConfirmedAt || selected.qrStatus !== "GENERATED" || Boolean(selected.profileId || selected.customerAccountId || selected.companyId || selected.claimedAt) || !["NOT_READY", "SALEABLE"].includes(selected.inventoryStatus) || !["IN_PRODUCTION", "QC_PASSED"].includes(selected.lifecycleStatus)} onClick={() => void run(async () => {
+                  await api(`/api/v1/production/cards/${selected.id}/promotional`, { method: "POST" }, credentials);
+                  return "Promotional card added to Admin inventory. Complete NFC and QC, then generate its secret code there.";
+                })}>Mark as promotional</button>
+                <small>Requires print-confirmed, unassigned stock. Assigned, reserved and external-link cards cannot be used.</small>
+              </>}
+            </div>
             <div className="verification-controls"><p className="section-label">PHONE PRODUCTION · LIVE UPDATES</p><small>Phone: Scan printed QR → Load to NFC → scan QR again → tap NFC → Approve QC. Only the final scans after writing count toward QC.</small><div><span className={selected.nfcStatus === "WRITTEN" ? "check-pass" : ""}>{selected.nfcStatus === "WRITTEN" ? "✓" : "1"}</span><strong role="status">NFC encoding: {selected.nfcStatus}</strong></div><div><span className={selected.verification.camera ? "check-pass" : ""}>{selected.verification.camera ? "✓" : "2"}</span><strong role="status">Final QR check: {selected.verification.cameraResult ?? "PENDING"}</strong></div><div><span className={selected.verification.nfc ? "check-pass" : ""}>{selected.verification.nfc ? "✓" : "3"}</span><strong role="status">Final NFC check: {selected.verification.nfcResult ?? "PENDING"}</strong></div><strong role="status">QC approval: {selected.qcStatus}</strong><small>{syncError ? `Live updates paused: ${syncError}` : `Updated ${lastSynced || "just now"} · refreshes every 2 seconds`}</small></div>
             <NfcProtection card={selected} credentials={credentials} onMessage={onMessage} onChanged={refresh} />
           </article> : null}

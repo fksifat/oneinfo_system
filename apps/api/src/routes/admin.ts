@@ -119,7 +119,8 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get("/cards", async (request) => {
-    const { beforeId, assignment, query, status } = parseBody(z.object({ beforeId: z.uuid().optional(), assignment: z.enum(["inventory", "assigned"]).optional(),
+    const { beforeId, assignment, query, status, purpose } = parseBody(z.object({ beforeId: z.uuid().optional(), assignment: z.enum(["inventory", "assigned"]).optional(),
+      purpose: z.enum(["regular", "promotional"]).optional(),
       query: z.string().trim().max(120).default(""), status: z.enum(["NOT_READY", "SALEABLE", "RESERVED", "DISPATCHED"]).optional() }), request.query);
     const search = nfcUrlFromQr(query);
     const before = db.select({ createdAt: cards.createdAt, id: cards.id }).from(cards).where(eq(cards.id, beforeId ?? ""));
@@ -131,6 +132,7 @@ export const adminRoutes: FastifyPluginAsync = async (app) => {
       .leftJoin(customerProfiles, eq(customerProfiles.id, cards.profileId))
       .leftJoin(cardActivationSecrets, eq(cardActivationSecrets.cardId, cards.id))
       .where(and(isNotNull(cardBatches.printConfirmedAt), assignment === "assigned" ? assignedCard : assignment === "inventory" ? not(assignedCard) : undefined,
+        purpose ? eq(cards.isPromotional, purpose === "promotional") : undefined,
         status ? eq(cards.inventoryStatus, status) : undefined,
         sql`position(lower(${search}) in lower(${cards.publicSlug} || ' ' || ${cards.canonicalUrl} || ' ' || coalesce(${customerProfiles.displayName}, '') || ' ' || ${cardBatches.batchCode})) > 0`,
         beforeId ? sql`(${cards.createdAt}, ${cards.id}) < (${before})` : undefined))

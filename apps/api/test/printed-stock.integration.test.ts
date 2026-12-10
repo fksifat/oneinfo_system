@@ -146,6 +146,15 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     }
   });
 
+  it("creates a named ten-card batch containing a space", async () => {
+    const batchCode = "BATCH-20261122-Oneinfo Signature";
+    const created = await request("/api/v1/production/batches", { batchCode, productVariantId: "ONEINFO-NFC-CARD", quantity: 10 });
+    expect(created.batchCode).toBe(batchCode);
+    const loaded = await request(`/api/v1/production/batches/${created.id}?preview=svg`);
+    expect(loaded.cards).toHaveLength(10);
+    expect(loaded.cards.every((card: any) => card.jobs.length === 3)).toBe(true);
+  });
+
   it("creates the maximum batch with unique cards, all jobs and complete creation history", async () => {
     const created = await batch(1000, false);
     const rows = await client.db.select().from(schema.cards).where(eq(schema.cards.batchId, created.id));
@@ -608,6 +617,96 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
   const activate = (slug: string, secretCode: string) => request(`/api/v1/customer/cards/${slug}/activate`, { secretCode });
   const signup = (claimToken: string, email: string) => app.inject({ method: "POST", url: "/api/v1/customer/signup",
     payload: { claimToken, email, password: "a secure customer password", profile: publicDetails } });
+
+  const promote = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/v1/production/cards/${id}/promotional`, headers: auth });
+
+  it("issues a promotional card without an order, then activates it with its own secret code", async () => {
+    const card = await readyForClaim();
+    expect((await promote(card.id)).statusCode).toBe(200);
+    expect((await promote(card.id)).json()).toEqual({ promotional: true });
+    expect(await client.db.select().from(schema.storeOrders)).toHaveLength(0);
+    expect(await client.db.select().from(schema.customerProfiles)).toHaveLength(0);
+    const stock = () => request("/api/v1/admin/cards?assignment=inventory&purpose=promotional");
+    expect((await stock()).items).toEqual([expect.objectContaining({ card: expect.objectContaining({ id: card.id, isPromotional: true }) })]);
+    expect((await request("/api/v1/admin/cards?purpose=regular")).items).toHaveLength(0);
+    expect((await request(`/api/v1/production/batches/${card.batchId}/verification-status`)).items[0].isPromotional).toBe(true);
+    expect((await request(`/api/v1/production/cards/${card.id}/history`)).events.filter((event: any) => event.eventType === "CARD_MARKED_PROMOTIONAL")).toHaveLength(1);
+    expect((await client.db.select().from(schema.auditLogs)).filter(row => row.action === "CARD_MARKED_PROMOTIONAL")).toHaveLength(1);
+    const secret = await issue(card.id);
+    expect((await stock()).items[0].card.inventoryStatus).toBe("RESERVED");
+    expect((await stock()).items[0].activationCodeIssuedAt).toBeTruthy();
+    expect(JSON.stringify(await stock())).not.toContain(secret.secretCode);
+    const other = await readyForClaim();
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${other.publicSlug}/activate`, payload: { secretCode: secret.secretCode } })).statusCode).toBe(403);
+    const grant = await activate(card.publicSlug, secret.secretCode);
+    expect((await signup(grant.claimToken, "promotion@example.com")).statusCode).toBe(201);
+    expect((await request(`/api/v1/customer/cards/${card.publicSlug}`)).profile.displayName).toBe(publicDetails.displayName);
+    expect((await stock()).items).toHaveLength(0);
+    expect((await request("/api/v1/admin/cards?assignment=assigned&purpose=promotional")).items[0].card.id).toBe(card.id);
+    expect(await client.db.select().from(schema.storeOrders)).toHaveLength(0);
+    expect(await client.db.select().from(schema.orderCardAllocations)).toHaveLength(0);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.id}/activation-code`, headers, payload: { replaceExisting: true } })).statusCode).toBe(409);
+  });
+
+  it("can set aside printed promotional stock before QC without issuing a code early", async () => {
+    const created = await batch(1);
+    const [card] = await client.db.select().from(schema.cards).where(eq(schema.cards.batchId, created.id));
+    expect((await promote(card!.id)).statusCode).toBe(409);
+    await confirm(created.id);
+    expect((await promote(card!.id)).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card!.id}/activation-code`, headers, payload: {} })).statusCode).toBe(409);
+    expect(await client.db.select().from(schema.cardActivationSecrets)).toHaveLength(0);
+    const { printedStockAvailable } = await import("../src/domain/printed-stock.js");
+    expect(await client.db.select().from(schema.cards).innerJoin(schema.cardBatches, eq(schema.cardBatches.id, schema.cards.batchId)).where(printedStockAvailable())).toHaveLength(0);
+  });
+
+  it("keeps promotional stock out of order activation, order packing and automatic allocation", async () => {
+    const card = await readyForClaim(); await promote(card.id);
+    const placed = await request("/api/v1/orders", orderPayload());
+    const code = (await secretCodes(placed.id)).items[0].secretCode;
+    await confirmPackage(placed.id);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.publicSlug}/activate`, payload: { secretCode: code } })).statusCode).toBe(409);
+    await client.db.update(schema.storeOrders).set({ activationMethod: "LEGACY", packedAt: null }).where(eq(schema.storeOrders.id, placed.id));
+    expect((await app.inject({ method: "POST", url: `/api/v1/orders/admin/${placed.id}/packing-check`, headers, payload: { scans: [card.publicSlug] } })).statusCode).toBe(409);
+    await client.db.update(schema.storeOrders).set({ invoiceNumber: null }).where(eq(schema.storeOrders.id, placed.id));
+    const { allocatePendingOrders } = await import("../src/domain/printed-stock.js");
+    expect(await client.db.transaction(allocatePendingOrders)).toBe(0);
+    const regular = await readyForClaim();
+    expect((await client.db.select().from(schema.orderCardAllocations)).map(row => row.cardId)).toEqual([regular.id]);
+    expect((await client.db.select().from(schema.cards).where(eq(schema.cards.id, card.id)))[0]?.isPromotional).toBe(true);
+    expect((await promote(regular.id)).statusCode).toBe(409);
+  });
+
+  it("rejects marking reserved, owned, external-link or already issued cards as promotional", async () => {
+    const card = await readyForClaim();
+    for (const inventoryStatus of ["RESERVED", "DISPATCHED"] as const) {
+      await client.db.update(schema.cards).set({ inventoryStatus }).where(eq(schema.cards.id, card.id));
+      expect((await promote(card.id)).statusCode).toBe(409);
+    }
+    await client.db.update(schema.cards).set({ inventoryStatus: "SALEABLE", canonicalUrl: "https://external.example/card" }).where(eq(schema.cards.id, card.id));
+    expect((await promote(card.id)).statusCode).toBe(409);
+    await client.db.update(schema.cards).set({ canonicalUrl: card.canonicalUrl }).where(eq(schema.cards.id, card.id));
+    const profile = await request("/api/v1/profiles", { publicSlug: "promotion-owned", displayName: "Already owned" });
+    await client.db.update(schema.cards).set({ profileId: profile.id }).where(eq(schema.cards.id, card.id));
+    expect((await promote(card.id)).statusCode).toBe(409);
+    await client.db.update(schema.cards).set({ profileId: null }).where(eq(schema.cards.id, card.id));
+    await issue(card.id);
+    expect((await promote(card.id)).statusCode).toBe(409);
+    expect((await promote(randomUUID())).statusCode).toBe(404);
+    expect((await promote("invalid-id")).statusCode).toBe(400);
+  });
+
+  it.each(["AUDITOR", "QUALITY_INSPECTOR", "PRODUCTION_OPERATOR", "INVENTORY_MANAGER"] as const)("checks promotional issuance permissions for %s", async role => {
+    const card = await readyForClaim();
+    expect((await app.inject({ method: "POST", url: `/api/v1/production/cards/${card.id}/promotional` })).statusCode).toBe(401);
+    const [actor] = await client.db.insert(schema.operators).values({ email: randomUUID() + "@example.com", displayName: "Promotion permissions", role }).returning();
+    const { issueOperatorToken } = await import("../src/auth.js");
+    const token = await issueOperatorToken({ operatorId: actor!.id, email: actor!.email, role });
+    const auth = { authorization: `Bearer ${token}` };
+    expect((await promote(card.id, auth)).statusCode).toBe(["PRODUCTION_OPERATOR", "INVENTORY_MANAGER"].includes(role) ? 200 : 403);
+    const issued = await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.id}/activation-code`, headers: auth, payload: {} });
+    expect(issued.statusCode).toBe(role === "INVENTORY_MANAGER" ? 201 : 403);
+  });
 
   it("moves a client-activated card from inventory to assigned cards while retaining unclaimed reserved stock", async () => {
     const card = await readyForClaim(), other = await readyForClaim(), secret = await issue(card.id);

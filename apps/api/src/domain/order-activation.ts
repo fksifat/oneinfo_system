@@ -85,7 +85,7 @@ export async function orderProfileClaimable(tx: Tx, cardId: string, orderProfile
   const [legacySecret] = await tx.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, cardId));
   const [owner] = await tx.select().from(customerAccounts).where(eq(customerAccounts.profileId, entry.slot.profileId));
   const [profile] = await tx.select().from(customerProfiles).where(eq(customerProfiles.id, entry.slot.profileId)).for("update");
-  if (card.profileId || allocation || legacySecret || card.inventoryStatus !== "SALEABLE" ||
+  if (card.isPromotional || card.profileId || allocation || legacySecret || card.inventoryStatus !== "SALEABLE" ||
     card.qrStatus !== "GENERATED" || card.nfcStatus !== "WRITTEN" || !isManagedCardUrl(card.canonicalUrl, card.publicSlug) ||
     owner || !profile || profile.published) fail("This card or temporary profile is no longer available for activation.");
   return card;

@@ -204,6 +204,13 @@
       "when": 1795087000000,
       "tag": "0028_checkout_wallets",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796803200000,
+      "tag": "0029_promotional_cards",
+      "breakpoints": true
     }
   ]
 }

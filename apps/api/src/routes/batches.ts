@@ -159,7 +159,9 @@ export const batchRoutes: FastifyPluginAsync = async (app) => {
     const [batch] = await db.select({ id: cardBatches.id, printConfirmedAt: cardBatches.printConfirmedAt }).from(cardBatches).where(eq(cardBatches.id, batchId)).limit(1);
     if (!batch) throw Object.assign(new Error("Batch not found"), { statusCode: 404 });
     const [batchCards, checks, writtenAt, prints, protection] = await Promise.all([
-      db.select({ id: cards.id, qrStatus: cards.qrStatus, nfcStatus: cards.nfcStatus, qcStatus: cards.qcStatus })
+      db.select({ id: cards.id, qrStatus: cards.qrStatus, nfcStatus: cards.nfcStatus, qcStatus: cards.qcStatus,
+        isPromotional: cards.isPromotional, profileId: cards.profileId, customerAccountId: cards.customerAccountId,
+        companyId: cards.companyId, claimedAt: cards.claimedAt, inventoryStatus: cards.inventoryStatus, lifecycleStatus: cards.lifecycleStatus })
         .from(cards).where(eq(cards.batchId, batchId)),
       db.select({ verification: cardVerifications }).from(cardVerifications)
         .innerJoin(cards, eq(cards.id, cardVerifications.cardId)).where(eq(cards.batchId, batchId)),
