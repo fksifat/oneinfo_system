@@ -250,6 +250,10 @@ input:focus, textarea:focus, select:focus { border-color: var(--interactive); bo
 .data-table tbody tr:hover { background: rgba(185, 245, 106, 0.04); }
 .data-table tbody tr:last-child td { border-bottom: 0; }
 .data-table .activation-code-control { min-width: 220px; }
+.inventory-table .data-table :is(th, td) { min-width: 0; padding: 14px 12px; }
+.inventory-table .data-table .activation-code-control { min-width: 180px; }
+.inventory-table .private-code { white-space: normal; }
+.inventory-table :is(.awaiting-signup-pill, .card-cell-actions button) { white-space: nowrap; }
 .table-footer-action { padding: 14px 20px; border-top: 1px solid var(--border-light); background: var(--paper); }
 .panel-head { flex-wrap: wrap; }
 .data-row { min-width: 700px; min-height: 54px; padding: 0 22px; display: grid; align-items: center; border-bottom: 1px solid var(--border-light); font-size: .78rem; gap: 18px; }

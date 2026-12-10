@@ -17,7 +17,7 @@ export function packedCards(tx: Tx, id: string) {
 
 function invoiceReady({ card, printed }: Awaited<ReturnType<typeof packedCards>>[number]) {
   return printed && card.qrStatus === "GENERATED" && card.nfcStatus === "WRITTEN" && card.qcStatus === "PASSED" &&
-    card.lifecycleStatus === "QC_PASSED" && !card.profileId && !card.customerAccountId && !card.companyId &&
+    card.lifecycleStatus === "QC_PASSED" && !card.isPromotional && !card.profileId && !card.customerAccountId && !card.companyId &&
     isManagedCardUrl(card.canonicalUrl, card.publicSlug);
 }
 

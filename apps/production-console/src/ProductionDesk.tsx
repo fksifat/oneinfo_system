@@ -7,6 +7,8 @@ interface ProductionCard {
   id: string; publicSlug: string; canonicalUrl: string; qrStatus: string; nfcStatus: string; qcStatus: string;
   imageData: string | null; printChecked: boolean; verification: { camera: boolean; nfc: boolean; cameraResult?: string; nfcResult?: string }; jobs: Job[];
   writeProtection?: string | null;
+  isPromotional: boolean; profileId: string | null; customerAccountId: string | null; companyId: string | null;
+  claimedAt: string | null; inventoryStatus: string; lifecycleStatus: string;
 }
 interface Batch { id: string; batchCode: string; plannedQuantity: number; printConfirmedAt: string | null; cards: ProductionCard[] }
 type ExpectedCard = { cardId: string; slug: string; expiresAt: number };
@@ -149,7 +151,7 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
       if (pending) return;
       pending = true;
       try {
-        const result = await api<{ printConfirmedAt: string | null; items: Pick<ProductionCard, "id" | "qrStatus" | "nfcStatus" | "qcStatus" | "printChecked" | "verification" | "writeProtection">[] }>(
+        const result = await api<{ printConfirmedAt: string | null; items: Pick<ProductionCard, "id" | "qrStatus" | "nfcStatus" | "qcStatus" | "printChecked" | "verification" | "writeProtection" | "isPromotional" | "profileId" | "customerAccountId" | "companyId" | "claimedAt" | "inventoryStatus" | "lifecycleStatus">[] }>(
           `/api/v1/production/batches/${batchId}/verification-status`, {}, credentials);
         if (disposed) return;
         setBatch((current) => current?.id === batchId ? { ...current, plannedQuantity: result.items.length, printConfirmedAt: result.printConfirmedAt, cards: current.cards.filter(card => result.items.some(item => item.id === card.id)).map((card) => ({ ...card, ...result.items.find((item) => item.id === card.id) })) } : current);
@@ -312,6 +314,17 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
               {checkError && <p role="alert">{checkError}</p>}
             </div>
             <div className="actions"><button disabled={busy || Boolean(selected.imageData)} onClick={() => void generate(selected)}>Generate QR</button>{selected.imageData ? <button className="secondary" disabled={busy} onClick={() => void downloadPng(selected)}>Download PNG</button> : null}<button className="danger-button" disabled={busy} onClick={() => setDeleteTarget({ batchId: batch.id, cardId: selected.id, label: selected.publicSlug, quantity: 1 })}>Delete QR & link</button></div>
+            <div className="verification-controls">
+              <strong>Promotional card</strong>
+              {selected.isPromotional ? <p role="status">Marked as promotional. This card is excluded from order stock. After NFC writing and QC, generate its secret code in Admin → Cards & inventory → Card purpose: Promotional.</p> : <>
+                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient activates it with its own secret code.</p>
+                <button className="secondary" disabled={busy || !batch.printConfirmedAt || selected.qrStatus !== "GENERATED" || Boolean(selected.profileId || selected.customerAccountId || selected.companyId || selected.claimedAt) || !["NOT_READY", "SALEABLE"].includes(selected.inventoryStatus) || !["IN_PRODUCTION", "QC_PASSED"].includes(selected.lifecycleStatus)} onClick={() => void run(async () => {
+                  await api(`/api/v1/production/cards/${selected.id}/promotional`, { method: "POST" }, credentials);
+                  return "Promotional card added to Admin inventory. Complete NFC and QC, then generate its secret code there.";
+                })}>Mark as promotional</button>
+                <small>Requires print-confirmed, unassigned stock. Assigned, reserved and external-link cards cannot be used.</small>
+              </>}
+            </div>
             <div className="verification-controls"><p className="section-label">PHONE PRODUCTION · LIVE UPDATES</p><small>Phone: Scan printed QR → Load to NFC → scan QR again → tap NFC → Approve QC. Only the final scans after writing count toward QC.</small><div><span className={selected.nfcStatus === "WRITTEN" ? "check-pass" : ""}>{selected.nfcStatus === "WRITTEN" ? "✓" : "1"}</span><strong role="status">NFC encoding: {selected.nfcStatus}</strong></div><div><span className={selected.verification.camera ? "check-pass" : ""}>{selected.verification.camera ? "✓" : "2"}</span><strong role="status">Final QR check: {selected.verification.cameraResult ?? "PENDING"}</strong></div><div><span className={selected.verification.nfc ? "check-pass" : ""}>{selected.verification.nfc ? "✓" : "3"}</span><strong role="status">Final NFC check: {selected.verification.nfcResult ?? "PENDING"}</strong></div><strong role="status">QC approval: {selected.qcStatus}</strong><small>{syncError ? `Live updates paused: ${syncError}` : `Updated ${lastSynced || "just now"} · refreshes every 2 seconds`}</small></div>
             <NfcProtection card={selected} credentials={credentials} onMessage={onMessage} onChanged={refresh} />
           </article> : null}

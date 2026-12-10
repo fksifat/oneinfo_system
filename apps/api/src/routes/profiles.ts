@@ -232,7 +232,7 @@ export const profileRoutes: FastifyPluginAsync = async (app) => {
       if (pending || owner || employee) throw Object.assign(new Error("Use client or company activation for this owned profile."), { statusCode: 409 });
       const [current] = await tx.select().from(cards).where(eq(cards.id, card.id)).for("update");
       const [activation] = await tx.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, card.id));
-      if (current?.customerAccountId || current?.companyId || activation) throw Object.assign(new Error("This card uses client or company activation. Use its assigned workflow."), { statusCode: 409 });
+      if (current?.isPromotional || current?.customerAccountId || current?.companyId || activation) throw Object.assign(new Error("This card uses client or company activation. Use its assigned workflow."), { statusCode: 409 });
       if (current?.profileId === profileId && current.lifecycleStatus === "ACTIVATED") return;
       const [allocation] = await tx.select({ id: orderCardAllocations.id }).from(orderCardAllocations).where(eq(orderCardAllocations.cardId, card.id)).limit(1);
       const [batch] = await tx.select({ confirmed: cardBatches.printConfirmedAt }).from(cardBatches).where(eq(cardBatches.id, card.batchId)).limit(1);

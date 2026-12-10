@@ -431,6 +431,31 @@ try {
         assert.equal((await app.inject({url:'/api/v1/admin/batches/'+bulkId+'/reprint',headers})).statusCode,404);
         assert.equal(bulkRows.length,3);
         console.log('Production deletion confirmation/cancel, single QR removal, full confirmed batch removal and Admin sync PASS');
+        const promoBatch=await api('/api/v1/production/batches',{batchCode:'PROMOTIONAL-UI-QA',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
+        await api(`/api/v1/production/batches/${promoBatch.id}/generate-qr`,{},headers);
+        await api(`/api/v1/production/batches/${promoBatch.id}/confirm-print`,{confirmed:true},headers);
+        const [promoCard]=await connection.db.select().from(schema.cards).where(eq(schema.cards.batchId,promoBatch.id));
+        await connection.db.update(schema.cards).set({nfcStatus:'WRITTEN',qcStatus:'PASSED',lifecycleStatus:'QC_PASSED',inventoryStatus:'SALEABLE'}).where(eq(schema.cards.id,promoCard.id));
+        await command('Page.navigate',{url:`http://127.0.0.1:5173/?batch=${promoBatch.id}#production`});
+        await until(`document.querySelector('.selected-production-card')?.textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('Mark as promotional');await until(`document.querySelector('.selected-production-card')?.textContent.includes('Marked as promotional')`);
+        await reload();await until(`document.querySelector('.selected-production-card')?.textContent.includes('Marked as promotional')`);
+        await inspect('production-promotional-card-'+width);
+        await command('Page.navigate',{url:'http://127.0.0.1:5174/#cards'});
+        await until(`!!document.querySelector('#card-purpose-filter')`);await set('#card-purpose-filter','promotional');
+        await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table')?.textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
+        await click('Generate secret code');await until(`!!document.querySelector('.activation-code-control .private-code')`);
+        assert.equal((await connection.db.select().from(schema.cards).where(eq(schema.cards.id,promoCard.id)))[0].inventoryStatus,'RESERVED');
+        await until(`document.querySelector('table')?.textContent.includes('RESERVED')`);
+        const promoLayout=await evaluate(`(()=>{const box=document.querySelector('.private-code').getBoundingClientRect(),table=document.querySelector('.inventory-table .data-table').getBoundingClientRect();return {codeRight:box.right,tableRight:table.right,passportHeight:document.querySelector('.card-cell-actions button').getBoundingClientRect().height}})()`);
+        assert.ok(promoLayout.codeRight<=promoLayout.tableRight+1,'Promotional secret code is clipped');
+        assert.ok(promoLayout.passportHeight<40,'Passport action wraps vertically');
+
+        await inspect('admin-promotional-secret-'+width);
+        console.log('Promotional designation in Production, refresh persistence, Admin filtering and secret-code generation PASS');
+        await command('Page.navigate',{url:`http://127.0.0.1:5173/?batch=${promoBatch.id}#production`});
+        await until(`!!document.querySelector('.workspace-nav')`);
+
       }
       if(label==='Connection'){
         expirePairingSoon=width===1440;

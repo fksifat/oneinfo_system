@@ -9,6 +9,29 @@ import { parseBody } from "../http.js";
 import { isManagedCardUrl } from "../domain/card-urls.js";
 
 export const cardRoutes: FastifyPluginAsync = async (app) => {
+  app.post("/:cardId/promotional", async request => {
+    const actor = await requireOperator(request, ["SUPER_ADMIN", "INVENTORY_MANAGER", "PRODUCTION_OPERATOR"]);
+    const { cardId } = parseBody(z.object({ cardId: z.uuid() }), request.params);
+    return db.transaction(async tx => {
+      await lockPrintedStock(tx);
+      const [card] = await tx.select().from(cards).where(eq(cards.id, cardId)).for("update");
+      if (!card) throw Object.assign(new Error("Card not found"), { statusCode: 404 });
+      if (card.isPromotional) return { promotional: true };
+      const [batch] = await tx.select({ confirmed: cardBatches.printConfirmedAt }).from(cardBatches).where(eq(cardBatches.id, card.batchId));
+      const [allocated] = await tx.select({ id: orderCardAllocations.id }).from(orderCardAllocations).where(eq(orderCardAllocations.cardId, cardId));
+      const [secret] = await tx.select({ id: cardActivationSecrets.cardId }).from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, cardId));
+      if (!batch?.confirmed || card.qrStatus !== "GENERATED" || card.profileId || card.customerAccountId || card.companyId || card.claimedAt ||
+        !["NOT_READY", "SALEABLE"].includes(card.inventoryStatus) || !["IN_PRODUCTION", "QC_PASSED"].includes(card.lifecycleStatus) ||
+        allocated || secret || !isManagedCardUrl(card.canonicalUrl, card.publicSlug)) {
+        throw Object.assign(new Error("Choose an unassigned, unreserved Oneinfo card from a print-confirmed batch without an order or issued code."), { statusCode: 409 });
+      }
+      await tx.update(cards).set({ isPromotional: true, updatedAt: new Date() }).where(eq(cards.id, cardId));
+      await tx.insert(cardEvents).values({ cardId, actorId: actor.operatorId, eventType: "CARD_MARKED_PROMOTIONAL", metadata: { isPromotional: true } });
+      await tx.insert(auditLogs).values({ actorId: actor.operatorId, action: "CARD_MARKED_PROMOTIONAL", targetType: "card", targetId: cardId, requestId: request.id });
+      return { promotional: true };
+    });
+  });
+
   app.get("/:cardId/history", async (request, reply) => {
     await requireOperator(request);
     reply.header("Cache-Control", "no-store");
@@ -51,7 +74,7 @@ export const cardRoutes: FastifyPluginAsync = async (app) => {
       const [candidate] = await tx.select({ id: cards.id }).from(cards).where(eq(cards.publicSlug, replacementSlug));
       const locked = candidate ? await tx.select().from(cards).where(inArray(cards.id, [cardId, candidate.id])).orderBy(asc(cards.id)).for("update") : [];
       const old = locked.find(card => card.id === cardId), next = locked.find(card => card.id === candidate?.id && card.id !== cardId);
-      if (!old?.profileId || !["ACTIVATED", "SUSPENDED", "RETIRED"].includes(old.lifecycleStatus) || !next || next.profileId || next.customerAccountId || next.companyId ||
+      if (!old?.profileId || !["ACTIVATED", "SUSPENDED", "RETIRED"].includes(old.lifecycleStatus) || !next || next.isPromotional || next.profileId || next.customerAccountId || next.companyId ||
         next.qcStatus !== "PASSED" || next.lifecycleStatus !== "QC_PASSED" || next.inventoryStatus !== "SALEABLE" ||
         !isManagedCardUrl(next.canonicalUrl, next.publicSlug)) {
         throw Object.assign(new Error("Choose an active or suspended card and a different, unassigned QC-passed Oneinfo card."), { statusCode: 409 });

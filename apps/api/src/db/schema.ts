@@ -237,6 +237,7 @@ export const cards = pgTable(
     customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "restrict" }),
     companyId: uuid("company_id").references(() => companies.id, { onDelete: "restrict" }),
     claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    isPromotional: boolean("is_promotional").notNull().default(false),
     publicSlug: varchar("public_slug", { length: 64 }).notNull(),
     canonicalUrl: text("canonical_url").notNull(),
     lifecycleStatus: lifecycleStatus("lifecycle_status").notNull().default("CREATED"),

@@ -95,7 +95,7 @@ export const companyRoutes: FastifyPluginAsync = async app => {
       if (!card) fail("Card not found in confirmed stock.", 404);
       const current = card.cards;
       if (current.companyId === companyId) return { assigned: true };
-      if (current.companyId || current.profileId || current.customerAccountId || current.qcStatus !== "PASSED" || current.lifecycleStatus !== "QC_PASSED" ||
+      if (current.isPromotional || current.companyId || current.profileId || current.customerAccountId || current.qcStatus !== "PASSED" || current.lifecycleStatus !== "QC_PASSED" ||
         current.inventoryStatus !== "SALEABLE" || !isManagedCardUrl(current.canonicalUrl, cardSlug)) fail("This card is not available for a company.");
       const [issued] = await tx.select({ id: cardActivationSecrets.cardId }).from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, current.id));
       const [allocated] = await tx.select({ id: orderCardAllocations.id }).from(orderCardAllocations).where(eq(orderCardAllocations.cardId, current.id));
