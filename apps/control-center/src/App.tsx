@@ -263,7 +263,6 @@ export function App() {
   const [cardPages, setCardPages] = useState(1);
   const [moreCards, setMoreCards] = useState(false);
   const [inventoryFilter, setInventoryFilter] = useState("");
-  const [cardPurpose, setCardPurpose] = useState("");
   const [printFilter, setPrintFilter] = useState("all");
   const [stationFilter, setStationFilter] = useState("all");
   const [draftProfiles, setDraftProfiles] = useState(false);
@@ -340,9 +339,10 @@ export function App() {
         view === "profiles" ? read<{ items: Profile[]; hasMore: boolean }>(`/api/v1/profiles${listParams}${draftProfiles ? "&visibility=draft" : ""}`) : undefined,
         view === "cards" || view === "assigned" ? (async () => {
           const items: CardRow[] = [];
+          const stockFilter = inventoryFilter === "PROMOTIONAL" ? "&purpose=promotional" : inventoryFilter ? `&status=${inventoryFilter}` : "";
           let hasMore = true;
           for (let page = 0; page < cardPages && hasMore; page++) {
-            const response = await read<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" && inventoryFilter ? `&status=${inventoryFilter}` : ""}${cardPurpose ? `&purpose=${cardPurpose}` : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`);
+            const response = await read<{ items: CardRow[]; hasMore: boolean }>(`/api/v1/admin/cards?assignment=${view === "assigned" ? "assigned" : "inventory"}&query=${encodeURIComponent(listQuery)}${view === "cards" ? stockFilter : ""}${items.length ? `&beforeId=${items.at(-1)!.card.id}` : ""}`);
             items.push(...response.items); hasMore = response.hasMore;
           }
           return { items, hasMore };
@@ -371,7 +371,7 @@ export function App() {
       window.clearTimeout(deadline);
       if (refreshRequest.current === request) refreshRequest.current = undefined;
     }
-  }, [token, cardPages, listPage, listQuery, view, dashboardView, draftProfiles, inventoryFilter, cardPurpose, printFilter]);
+  }, [token, cardPages, listPage, listQuery, view, dashboardView, draftProfiles, inventoryFilter, printFilter]);
 
   useEffect(() => {
     void refresh();
@@ -635,15 +635,14 @@ export function App() {
           <>
             <div className="production-controls">
               <label>Search cards<input type="search" maxLength={120} value={search} placeholder="Card code, link, client or batch" onChange={e => setSearch(e.target.value)} /></label>
-              {view === "cards" && <label>Stock status<select value={inventoryFilter} onChange={e => { setInventoryFilter(e.target.value); setCardPages(1); }}><option value="">All stock</option><option value="NOT_READY">NFC / QC needed</option><option value="SALEABLE">Ready stock</option><option value="RESERVED">Reserved</option><option value="DISPATCHED">Dispatched</option></select></label>}
-              <div className="card-purpose-control"><span id="card-purpose-label">Card purpose</span><div id="card-purpose-filter" role="group" aria-labelledby="card-purpose-label">{[["", "All cards"], ["regular", "Regular stock"], ["promotional", "Promotional cards"]].map(([value, label]) => <button type="button" className="quiet" key={value} aria-pressed={cardPurpose === value} onClick={() => { setCardPurpose(value!); setCardPages(1); }}>{label}</button>)}</div></div>
+              {view === "cards" && <label>Stock status<select value={inventoryFilter} onChange={e => { setInventoryFilter(e.target.value); setCardPages(1); }}><option value="">All stock</option><option value="NOT_READY">NFC / QC needed</option><option value="SALEABLE">Ready stock</option><option value="RESERVED">Reserved</option><option value="DISPATCHED">Dispatched</option><option value="PROMOTIONAL">Promotional cards</option></select></label>}
               <a href={view === "cards" ? "#assigned" : "#cards"} className="action-pill-link">{view === "cards" ? "View assigned cards" : "View available inventory"}</a>
             </div>
             <details className="production-lookup"><summary>Find a card across all batches and orders</summary><CardLookup token={token} /></details>
             <DataPanel
               className="inventory-table"
               title={view === "assigned" ? "Assigned client cards" : "Unassigned printed QR stock"}
-              emptyText={search || cardPurpose || (view === "cards" && inventoryFilter) ? "No cards match these filters." : view === "assigned" ? "No cards have been assigned to a client yet." : "No unassigned printed stock. Create and confirm a batch in the production console."}
+              emptyText={search || (view === "cards" && inventoryFilter) ? "No cards match these filters." : view === "assigned" ? "No cards have been assigned to a client yet." : "No unassigned printed stock. Create and confirm a batch in the production console."}
               columns={["Card / QR", "Profile", "QR", "NFC", "QC", view === "assigned" ? "Card state" : "Inventory", view === "assigned" ? "Ownership" : "Next step"]}
               rows={cards.filter(({ card }) => Boolean(card.profileId || card.customerAccountId || card.companyId || card.claimedAt) === (view === "assigned")).map(({ card, profileName, imageData, activationCodeIssuedAt }) => [
                 <div key={card.id} className="card-qr-cell">
