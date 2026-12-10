@@ -11,6 +11,7 @@ coverage/
 apps/production-console/.vite/
 *.tsbuildinfo
 .gradle/
+.kotlin/
 **/build/
 local.properties
 .tools/

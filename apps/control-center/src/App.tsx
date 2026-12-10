@@ -636,7 +636,7 @@ export function App() {
             <div className="production-controls">
               <label>Search cards<input type="search" maxLength={120} value={search} placeholder="Card code, link, client or batch" onChange={e => setSearch(e.target.value)} /></label>
               {view === "cards" && <label>Stock status<select value={inventoryFilter} onChange={e => { setInventoryFilter(e.target.value); setCardPages(1); }}><option value="">All stock</option><option value="NOT_READY">NFC / QC needed</option><option value="SALEABLE">Ready stock</option><option value="RESERVED">Reserved</option><option value="DISPATCHED">Dispatched</option></select></label>}
-              <label>Card purpose<select id="card-purpose-filter" value={cardPurpose} onChange={e => { setCardPurpose(e.target.value); setCardPages(1); }}><option value="">All cards</option><option value="regular">Regular stock</option><option value="promotional">Promotional</option></select></label>
+              <div className="card-purpose-control"><span id="card-purpose-label">Card purpose</span><div id="card-purpose-filter" role="group" aria-labelledby="card-purpose-label">{[["", "All cards"], ["regular", "Regular stock"], ["promotional", "Promotional cards"]].map(([value, label]) => <button type="button" className="quiet" key={value} aria-pressed={cardPurpose === value} onClick={() => { setCardPurpose(value!); setCardPages(1); }}>{label}</button>)}</div></div>
               <a href={view === "cards" ? "#assigned" : "#cards"} className="action-pill-link">{view === "cards" ? "View assigned cards" : "View available inventory"}</a>
             </div>
             <details className="production-lookup"><summary>Find a card across all batches and orders</summary><CardLookup token={token} /></details>
