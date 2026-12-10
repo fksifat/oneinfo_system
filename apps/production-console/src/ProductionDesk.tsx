@@ -335,7 +335,7 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
             <div className="verification-controls">
               <strong>Promotional card</strong>
               {selected.isPromotional ? <p role="status">Marked as promotional. This card is excluded from order stock. After NFC writing and QC, generate its secret code in Admin → Cards & inventory → Stock status: Promotional cards.</p> : <>
-                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient activates it with its own secret code.</p>
+                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient activates it with an unused secret code.</p>
                 <button className="secondary" disabled={busy || !batch.printConfirmedAt || selected.qrStatus !== "GENERATED" || Boolean(selected.profileId || selected.customerAccountId || selected.companyId || selected.claimedAt) || !["NOT_READY", "SALEABLE"].includes(selected.inventoryStatus) || !["IN_PRODUCTION", "QC_PASSED"].includes(selected.lifecycleStatus)} onClick={() => void run(async () => {
                   await api(`/api/v1/production/cards/${selected.id}/promotional`, { method: "POST" }, credentials);
                   return "Promotional card added to Admin inventory. Complete NFC and QC, then generate its secret code there.";

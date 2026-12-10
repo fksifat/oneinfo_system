@@ -11,7 +11,7 @@ import { requireOperator } from "../auth.js";
 import { db } from "../db/client.js";
 import { auditLogs, cardActivationSecrets, cardBatches, cardEvents, cards, companies, companyEmployees, customerAccounts, customerContactLeads, customerProfiles, orderCardAllocations, orderActivationProfiles, profileActivity, profileLinks, storeOrders } from "../db/schema.js";
 import { codeHash, hashPassword, issueClaimToken, issueOrderProfileClaimToken, issueCustomerToken, issueInvoiceClaimToken, matchesCode, readClaimToken, requireCustomer, verifyPassword } from "../domain/customer-auth.js";
-import { readyCard, orderProfileClaimable, orderSecretHash, pendingOrderProfile } from "../domain/order-activation.js";
+import { readyCard, universalCodeCard, orderProfileClaimable, orderSecretHash, pendingOrderProfile } from "../domain/order-activation.js";
 import { deliveredInvoice, invoiceActivationTarget, invoicePattern } from "../domain/order-invoice.js";
 import { escapeEmailHtml, sendTransactionalEmail, transactionalEmailEnabled } from "../domain/transactional-email.js";
 import { isManagedCardUrl } from "../domain/card-urls.js";
@@ -73,10 +73,10 @@ async function claimable(tx: Transaction, token: Awaited<ReturnType<typeof readC
     }
     return card;
   }
-  const card = await readyCard(tx, token.cardId);
+  const card = await universalCodeCard(tx, token.cardId);
   if (await invoiceOrderId(tx, card.id)) fail("This card requires invoice activation.", 403);
-  const [secret] = await tx.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, card.id)).for("update");
-  if (!secret?.codeHash || secret.redeemedAt || secret.version !== token.version) fail("Activation is no longer valid. Scan the card and enter its current secret code again.", 401);
+  const [secret] = await tx.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.version, token.version!)).for("update");
+  if (!secret?.codeHash || secret.redeemedAt || secret.version !== token.version) fail("Activation is no longer valid. Scan the card and enter an unused secret code again.", 401);
   return card;
 }
 
@@ -94,7 +94,7 @@ async function saveProfile(tx: Transaction, profileId: string, input: ProfileInp
 }
 
 async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, account: typeof customerAccounts.$inferSelect, requestId: string,
-  profileId = account.profileId, orderProfileId?: string) {
+  profileId = account.profileId, orderProfileId?: string, secretVersion?: string) {
   let inventoryStatus: "RESERVED" | "DISPATCHED" = card.inventoryStatus === "DISPATCHED" ? "DISPATCHED" : "RESERVED";
   if (orderProfileId) {
     const entry = await pendingOrderProfile(tx, orderProfileId);
@@ -104,7 +104,7 @@ async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, acc
   }
   await tx.update(cards).set({ customerAccountId: account.id, profileId, claimedAt: new Date(),
     lifecycleStatus: "ACTIVATED", inventoryStatus, updatedAt: new Date() }).where(eq(cards.id, card.id));
-  await tx.update(cardActivationSecrets).set({ codeHash: null, redeemedAt: new Date() }).where(eq(cardActivationSecrets.cardId, card.id));
+  if (secretVersion) await tx.update(cardActivationSecrets).set({ codeHash: null, redeemedAt: new Date() }).where(eq(cardActivationSecrets.version, secretVersion));
   await tx.insert(cardEvents).values({ cardId: card.id, actorId: account.id, eventType: "CUSTOMER_CARD_CLAIMED", previousState: card.lifecycleStatus,
     newState: "ACTIVATED", metadata: { customerAccountId: account.id, profileId, previousProfileId: card.profileId } });
   await tx.insert(auditLogs).values({ actorId: account.id, action: "CUSTOMER_CARD_CLAIMED", targetType: "card", targetId: card.id, requestId,
@@ -312,10 +312,12 @@ export const customerRoutes: FastifyPluginAsync = async app => {
         await orderProfileClaimable(tx, card.id, slot.id);
         return issueOrderProfileClaimToken(card.id, slot.id);
       }
-      await readyCard(tx, card.id);
+      await universalCodeCard(tx, card.id);
       if (await invoiceOrderId(tx, card.id)) fail("This card requires invoice activation.", 403);
-      const [secret] = await tx.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, card.id));
-      if (!secret?.codeHash || secret.redeemedAt || !matchesCode(card.id, secretCode, secret.codeHash)) fail("Invalid secret code or card unavailable.", 403);
+      const secrets = await tx.select().from(cardActivationSecrets).where(and(isNotNull(cardActivationSecrets.codeHash), isNull(cardActivationSecrets.redeemedAt)));
+      // Keep existing printed slips valid: their hashes use the issuing card as salt, not the scanned card.
+      const secret = secrets.find(entry => matchesCode(entry.cardId, secretCode, entry.codeHash!));
+      if (!secret) fail("Invalid secret code or card unavailable.", 403);
       return issueClaimToken(card.id, secret.version);
     });
     reply.header("Cache-Control", "no-store");
@@ -340,7 +342,7 @@ export const customerRoutes: FastifyPluginAsync = async app => {
         .onConflictDoNothing({ target: customerAccounts.email }).returning();
       if (!created) fail("This email already has an account. Sign in instead.");
       await saveProfile(tx, created.profileId, input.profile);
-      await finishClaim(tx, card, created, request.id, profileId, claim.orderProfileId);
+      await finishClaim(tx, card, created, request.id, profileId, claim.orderProfileId, claim.version);
       return created;
     });
     reply.header("Cache-Control", "no-store");
@@ -397,7 +399,7 @@ export const customerRoutes: FastifyPluginAsync = async app => {
       const profileId = token.orderProfileId ? (await pendingOrderProfile(tx, token.orderProfileId)).slot.profileId : account.profileId;
       await ensureProfileHandle(tx, profileId, input.profile.displayName);
       await saveProfile(tx, profileId, input.profile);
-      await finishClaim(tx, card, account, request.id, profileId, token.orderProfileId);
+      await finishClaim(tx, card, account, request.id, profileId, token.orderProfileId, token.version);
     });
     return { claimed: true };
   });

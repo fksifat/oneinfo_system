@@ -145,7 +145,7 @@ export const productMediaRoutes: FastifyPluginAsync = async app => {
             return reply.code(401).send({ message: "Activation expired. Request a new email link." });
           }
         } else {
-          const [secret] = await db.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.cardId, claim.cardId)).limit(1);
+          const [secret] = await db.select().from(cardActivationSecrets).where(eq(cardActivationSecrets.version, claim.version!)).limit(1);
           if (!secret?.codeHash || secret.redeemedAt || secret.version !== claim.version) return reply.code(401).send({ message: "Activation expired. Scan your card and enter its secret code again." });
         }
         subject = `claim:${claim.cardId}`;

@@ -637,7 +637,7 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     expect((await stock()).items[0].activationCodeIssuedAt).toBeTruthy();
     expect(JSON.stringify(await stock())).not.toContain(secret.secretCode);
     const other = await readyForClaim();
-    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${other.publicSlug}/activate`, payload: { secretCode: secret.secretCode } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${other.publicSlug}/activate`, payload: { secretCode: secret.secretCode } })).statusCode).toBe(200);
     const grant = await activate(card.publicSlug, secret.secretCode);
     expect((await signup(grant.claimToken, "promotion@example.com")).statusCode).toBe(201);
     expect((await request(`/api/v1/customer/cards/${card.publicSlug}`)).profile.displayName).toBe(publicDetails.displayName);
@@ -646,6 +646,47 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     expect(await client.db.select().from(schema.storeOrders)).toHaveLength(0);
     expect(await client.db.select().from(schema.orderCardAllocations)).toHaveLength(0);
     expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.id}/activation-code`, headers, payload: { replaceExisting: true } })).statusCode).toBe(409);
+  });
+
+  it("uses any issued code on any ready card exactly once, including simultaneous signup attempts", async () => {
+    const source = await readyForClaim(), first = await readyForClaim(), second = await readyForClaim();
+    await promote(source.id);
+    const code = await issue(source.id), otherCode = await issue(first.id);
+    const grants = await Promise.all([activate(first.publicSlug, code.secretCode), activate(second.publicSlug, code.secretCode)]);
+    expect((await app.inject({ method: "POST", url: "/api/v1/product-media/profile-claim/gif", headers: { authorization: `Bearer ${grants[0].claimToken}` } })).statusCode).toBe(415);
+    const results = await Promise.all(grants.map((grant, index) => signup(grant.claimToken, `universal-${index}@example.com`)));
+    expect(results.map(result => result.statusCode).sort()).toEqual([201, 401]);
+    const used = (await client.db.select().from(schema.cardActivationSecrets).where(eq(schema.cardActivationSecrets.cardId, source.id)))[0]!;
+    expect(used.redeemedAt).toBeTruthy(); expect(used.codeHash).toBeNull();
+    expect((await client.db.select().from(schema.cardActivationSecrets).where(eq(schema.cardActivationSecrets.cardId, first.id)))[0]!.codeHash).toBeTruthy();
+    expect((await client.db.select().from(schema.cards)).filter(card => card.customerAccountId)).toHaveLength(1);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${source.publicSlug}/activate`, payload: { secretCode: code.secretCode } })).statusCode).toBe(403);
+    // Using a different code must not silently consume the code issued from the target card.
+    const next = await activate(source.publicSlug, otherCode.secretCode);
+    expect((await signup(next.claimToken, "universal-next@example.com")).statusCode).toBe(201);
+  });
+
+  it("redeems an order code on promotional stock without consuming that stock's separate code", async () => {
+    const card = await readyForClaim(); await promote(card.id);
+    const separate = await issue(card.id);
+    const order = await request("/api/v1/orders", orderPayload());
+    const orderCode = (await secretCodes(order.id)).items[0];
+    await confirmPackage(order.id);
+    const grant = await activate(card.publicSlug, orderCode.secretCode);
+    expect((await signup(grant.claimToken, "order-promotion@example.com")).statusCode).toBe(201);
+    expect((await client.db.select().from(schema.cards).where(eq(schema.cards.id, card.id)))[0]!.profileId).toBe(orderCode.profileId);
+    const next = await readyForClaim();
+    expect((await signup((await activate(next.publicSlug, separate.secretCode)).claimToken, "separate-promotion@example.com")).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${next.publicSlug}/activate`, payload: { secretCode: orderCode.secretCode } })).statusCode).toBe(409);
+  });
+
+  it("invalidates cross-card grants when their issuing code is replaced", async () => {
+    const source = await readyForClaim(), target = await readyForClaim();
+    const old = await issue(source.id), grant = await activate(target.publicSlug, old.secretCode);
+    const fresh = await issue(source.id, true);
+    expect((await signup(grant.claimToken, "rotated-cross-card@example.com")).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${target.publicSlug}/activate`, payload: { secretCode: old.secretCode } })).statusCode).toBe(403);
+    expect((await signup((await activate(target.publicSlug, fresh.secretCode)).claimToken, "rotated-cross-card@example.com")).statusCode).toBe(201);
   });
 
   it("can set aside printed promotional stock before QC without issuing a code early", async () => {
@@ -660,12 +701,12 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     expect(await client.db.select().from(schema.cards).innerJoin(schema.cardBatches, eq(schema.cardBatches.id, schema.cards.batchId)).where(printedStockAvailable())).toHaveLength(0);
   });
 
-  it("keeps promotional stock out of order activation, order packing and automatic allocation", async () => {
+  it("accepts order codes on promotional stock but excludes it from automatic allocation and packing", async () => {
     const card = await readyForClaim(); await promote(card.id);
     const placed = await request("/api/v1/orders", orderPayload());
     const code = (await secretCodes(placed.id)).items[0].secretCode;
     await confirmPackage(placed.id);
-    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.publicSlug}/activate`, payload: { secretCode: code } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.publicSlug}/activate`, payload: { secretCode: code } })).statusCode).toBe(200);
     await client.db.update(schema.storeOrders).set({ activationMethod: "LEGACY", packedAt: null }).where(eq(schema.storeOrders.id, placed.id));
     expect((await app.inject({ method: "POST", url: `/api/v1/orders/admin/${placed.id}/packing-check`, headers, payload: { scans: [card.publicSlug] } })).statusCode).toBe(409);
     await client.db.update(schema.storeOrders).set({ invoiceNumber: null }).where(eq(schema.storeOrders.id, placed.id));
@@ -1057,7 +1098,7 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     const [card] = await client.db.select().from(schema.cards).where(eq(schema.cards.batchId, incomplete.id));
     const codePath = `/api/v1/customer/cards/${card!.id}/activation-code`;
     expect((await app.inject({ method: "POST", url: codePath, headers, payload: {} })).statusCode).toBe(409);
-    await client.db.update(schema.cards).set({ qcStatus: "PASSED", nfcStatus: "WRITTEN", lifecycleStatus: "QC_PASSED" }).where(eq(schema.cards.id, card!.id));
+    await client.db.update(schema.cards).set({ qrStatus: "GENERATED", qcStatus: "PASSED", nfcStatus: "WRITTEN", lifecycleStatus: "QC_PASSED", inventoryStatus: "SALEABLE" }).where(eq(schema.cards.id, card!.id));
     expect((await app.inject({ method: "POST", url: codePath, payload: {} })).statusCode).toBe(401);
     const first = await issue(card!.id);
     const oldGrant = await activate(card!.publicSlug, first.secretCode);
