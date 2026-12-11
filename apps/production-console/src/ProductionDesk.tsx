@@ -334,11 +334,11 @@ export function ProductionDesk({ visible, credentials, busy, onBusy, onMessage, 
             <div className="actions"><button disabled={busy || Boolean(selected.imageData)} onClick={() => void generate(selected)}>Generate QR</button>{selected.imageData ? <button className="secondary" disabled={busy} onClick={() => void downloadPng(selected)}>Download PNG</button> : null}<button className="danger-button" disabled={busy} onClick={() => setDeleteTarget({ batchId: batch.id, cardId: selected.id, label: selected.publicSlug, quantity: 1 })}>Delete QR & link</button></div>
             <div className="verification-controls">
               <strong>Promotional card</strong>
-              {selected.isPromotional ? <p role="status">Marked as promotional. This card is excluded from order stock. After NFC writing and QC, generate its secret code in Admin → Cards & inventory → Stock status: Promotional cards.</p> : <>
-                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient activates it with an unused secret code.</p>
+              {selected.isPromotional ? <p role="status">Marked as promotional. This card is excluded from order stock. After NFC writing and QC, the recipient can scan this card and verify their email to activate it. Find it in Admin → Cards & inventory → Stock status: Promotional cards.</p> : <>
+                <p>Set aside this card for a giveaway without placing an order. It stays in Admin inventory until the recipient verifies their email and creates their account.</p>
                 <button className="secondary" disabled={busy || !batch.printConfirmedAt || selected.qrStatus !== "GENERATED" || Boolean(selected.profileId || selected.customerAccountId || selected.companyId || selected.claimedAt) || !["NOT_READY", "SALEABLE"].includes(selected.inventoryStatus) || !["IN_PRODUCTION", "QC_PASSED"].includes(selected.lifecycleStatus)} onClick={() => void run(async () => {
                   await api(`/api/v1/production/cards/${selected.id}/promotional`, { method: "POST" }, credentials);
-                  return "Promotional card added to Admin inventory. Complete NFC and QC, then generate its secret code there.";
+                  return "Promotional card added to Admin inventory. Complete NFC and QC, then the recipient can activate by email without a secret-code slip.";
                 })}>Mark as promotional</button>
                 <small>Requires print-confirmed, unassigned stock. Assigned, reserved and external-link cards cannot be used.</small>
               </>}

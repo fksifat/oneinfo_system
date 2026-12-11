@@ -1,16 +1,16 @@
 import { publicProfileAvailable } from "../domain/profile-visibility.js";
 import { ensureProfileHandle } from "../domain/profile-handles.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, randomInt, timingSafeEqual } from "node:crypto";
 import { profileLinkRows } from "../domain/profile-link-rows.js";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ActivateCardSchema, ClaimCardSchema, CustomerLoginSchema, CustomerProfileSchema, CustomerSignupSchema, IssueActivationCodeSchema,
+import { ActivateCardSchema, ClaimCardSchema, CustomerEmailSchema, CustomerLoginSchema, CustomerProfileSchema, CustomerSignupSchema, IssueActivationCodeSchema,
   profileModes, ProfileModesSchema, profileSources, ShareContactSchema } from "@oneinfo/contracts";
 import { requireOperator } from "../auth.js";
 import { db } from "../db/client.js";
-import { auditLogs, cardActivationSecrets, cardBatches, cardEvents, cards, companies, companyEmployees, customerAccounts, customerContactLeads, customerProfiles, orderCardAllocations, orderActivationProfiles, profileActivity, profileLinks, storeOrders } from "../db/schema.js";
-import { codeHash, hashPassword, issueClaimToken, issueOrderProfileClaimToken, issueCustomerToken, issueInvoiceClaimToken, matchesCode, readClaimToken, requireCustomer, verifyPassword } from "../domain/customer-auth.js";
+import { auditLogs, cardActivationSecrets, cardBatches, cardEvents, cards, companies, companyEmployees, customerAccounts, customerContactLeads, customerProfiles, orderCardAllocations, orderActivationProfiles, promotionalEmailChallenges, profileActivity, profileLinks, storeOrders } from "../db/schema.js";
+import { codeHash, hashPassword, issueClaimToken, issueOrderProfileClaimToken, issueCustomerToken, issueInvoiceClaimToken, issuePromotionalClaimToken, matchesCode, readClaimToken, requireCustomer, verifyPassword } from "../domain/customer-auth.js";
 import { readyCard, universalCodeCard, orderProfileClaimable, orderSecretHash, pendingOrderProfile } from "../domain/order-activation.js";
 import { deliveredInvoice, invoiceActivationTarget, invoicePattern } from "../domain/order-invoice.js";
 import { escapeEmailHtml, sendTransactionalEmail, transactionalEmailEnabled } from "../domain/transactional-email.js";
@@ -20,6 +20,8 @@ import { publicProfileFields } from "./profiles.js";
 import { allowAuthAttempt } from "../domain/auth-attempts.js";
 import { lockPrintedStock } from "../domain/printed-stock.js";
 import { config } from "../config.js";
+
+import { promotionalClaimable, promotionalCodeHash } from "../domain/promotional-activation.js";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const profileUpdateSchema = CustomerProfileSchema.extend({ profileMode: z.enum(profileModes).optional(), modeContent: ProfileModesSchema.optional() });
@@ -59,6 +61,7 @@ async function invoiceOrderId(tx: Transaction, cardId: string) {
 }
 
 async function claimable(tx: Transaction, token: Awaited<ReturnType<typeof readClaimToken>>, email: string) {
+  if (token.promoChallengeId) return promotionalClaimable(tx, token.cardId, token.promoChallengeId, token.version, email);
   if (token.orderProfileId) return orderProfileClaimable(tx, token.cardId, token.orderProfileId);
   if (token.orderId) {
     const [order] = await tx.select().from(storeOrders).where(eq(storeOrders.id, token.orderId)).for("update");
@@ -94,7 +97,7 @@ async function saveProfile(tx: Transaction, profileId: string, input: ProfileInp
 }
 
 async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, account: typeof customerAccounts.$inferSelect, requestId: string,
-  profileId = account.profileId, orderProfileId?: string, secretVersion?: string) {
+  profileId = account.profileId, orderProfileId?: string, secretVersion?: string, promoChallengeId?: string) {
   let inventoryStatus: "RESERVED" | "DISPATCHED" = card.inventoryStatus === "DISPATCHED" ? "DISPATCHED" : "RESERVED";
   if (orderProfileId) {
     const entry = await pendingOrderProfile(tx, orderProfileId);
@@ -104,6 +107,7 @@ async function finishClaim(tx: Transaction, card: typeof cards.$inferSelect, acc
   }
   await tx.update(cards).set({ customerAccountId: account.id, profileId, claimedAt: new Date(),
     lifecycleStatus: "ACTIVATED", inventoryStatus, updatedAt: new Date() }).where(eq(cards.id, card.id));
+  if (promoChallengeId) await tx.update(promotionalEmailChallenges).set({ consumedAt: new Date() }).where(eq(promotionalEmailChallenges.id, promoChallengeId));
   if (secretVersion) await tx.update(cardActivationSecrets).set({ codeHash: null, redeemedAt: new Date() }).where(eq(cardActivationSecrets.version, secretVersion));
   await tx.insert(cardEvents).values({ cardId: card.id, actorId: account.id, eventType: "CUSTOMER_CARD_CLAIMED", previousState: card.lifecycleStatus,
     newState: "ACTIVATED", metadata: { customerAccountId: account.id, profileId, previousProfileId: card.profileId } });
@@ -165,7 +169,7 @@ export const customerRoutes: FastifyPluginAsync = async app => {
     const [allocated] = await db.select({ orderId: storeOrders.id }).from(orderCardAllocations)
       .innerJoin(storeOrders, eq(storeOrders.id, orderCardAllocations.orderId)).where(eq(orderCardAllocations.cardId, card.id));
     return { status: card.customerAccountId || card.companyId ? "UNAVAILABLE" : "ACTIVATION_REQUIRED",
-      publicSlug: card.publicSlug, activationMethod: row.legacyCode || !allocated ? "SECRET" : "INVOICE" };
+      publicSlug: card.publicSlug, activationMethod: card.isPromotional ? "PROMOTIONAL_EMAIL" : row.legacyCode || !allocated ? "SECRET" : "INVOICE" };
   });
 
   app.post("/cards/:cardSlug/contact-leads", { bodyLimit: 8192 }, async (request, reply) => {
@@ -265,6 +269,72 @@ export const customerRoutes: FastifyPluginAsync = async app => {
     return { ok: true, id };
   });
 
+  app.post("/cards/:cardSlug/promotional-email", { bodyLimit: 1024 }, async (request, reply) => {
+    await limit(request);
+    reply.header("Cache-Control", "no-store");
+    const { cardSlug } = parseBody(cardSlugSchema, request.params);
+    const { email } = parseBody(z.object({ email: CustomerEmailSchema }), request.body);
+    if (!transactionalEmailEnabled) fail("Activation email is temporarily unavailable. Please try again later.", 503);
+    const [candidate] = await db.select({ id: cards.id, promotional: cards.isPromotional }).from(cards).where(eq(cards.publicSlug, cardSlug));
+    if (!candidate) fail("Card not found", 404);
+    if (!candidate.promotional) fail("This card does not use promotional email activation.");
+    if (!await allowAuthAttempt(`promo-email-resend:${candidate.id}:${email}`, 1, 60_000) ||
+      !await allowAuthAttempt(`promo-email-ip:${request.ip}`, 10, 60 * 60_000) ||
+      !await allowAuthAttempt(`promo-email-card:${candidate.id}`, 10, 60 * 60_000) ||
+      !await allowAuthAttempt(`promo-email-recipient:${email}`, 5, 60 * 60_000)) {
+      fail("Please wait before requesting another verification email.", 429);
+    }
+    const code = String(randomInt(100000, 1000000)), version = randomUUID();
+    const challenge = await db.transaction(async tx => {
+      await lockPrintedStock(tx);
+      const card = await universalCodeCard(tx, candidate.id);
+      if (!card.isPromotional) fail("This card does not use promotional email activation.");
+      const id = randomUUID();
+      const values = { version, codeHash: promotionalCodeHash(id, version, code), attempts: 0,
+        expiresAt: new Date(Date.now() + 10 * 60_000), verifiedAt: null, consumedAt: null };
+      // A resend replaces only this email's challenge, without reserving the physical card.
+      const [existing] = await tx.select().from(promotionalEmailChallenges).where(and(eq(promotionalEmailChallenges.cardId, card.id), eq(promotionalEmailChallenges.email, email))).for("update");
+      if (existing) {
+        await tx.update(promotionalEmailChallenges).set({ ...values, codeHash: promotionalCodeHash(existing.id, version, code) }).where(eq(promotionalEmailChallenges.id, existing.id));
+        return { id: existing.id };
+      }
+      await tx.insert(promotionalEmailChallenges).values({ id, cardId: card.id, email, ...values });
+      return { id };
+    });
+    const sent = await sendTransactionalEmail({ to: email, subject: "Verify your Oneinfo promotional card",
+      text: `Your Oneinfo verification code is ${code}. It expires in 10 minutes. Enter it on the card activation page. If you did not request this, ignore this email.`,
+      html: `<p>Your Oneinfo verification code is:</p><h2>${code}</h2><p>It expires in 10 minutes. Enter it on the card activation page. If you did not request this, ignore this email.</p>`,
+      idempotencyKey: `oneinfo-promotional-email/${version}` });
+    if (!sent) {
+      await db.delete(promotionalEmailChallenges).where(and(eq(promotionalEmailChallenges.id, challenge.id), eq(promotionalEmailChallenges.version, version)));
+      fail("The verification email could not be sent. Please try again later.", 503);
+    }
+    return { verificationId: challenge.id, message: "Check your email for the six-digit code. It expires in 10 minutes." };
+  });
+
+  app.post("/cards/:cardSlug/promotional-verify", { bodyLimit: 1024 }, async (request, reply) => {
+    await limit(request);
+    reply.header("Cache-Control", "no-store");
+    const { cardSlug } = parseBody(cardSlugSchema, request.params);
+    const { verificationId, email, code } = parseBody(z.object({ verificationId: z.uuid(), email: CustomerEmailSchema, code: z.string().trim().regex(/^\d{6}$/) }), request.body);
+    const [candidate] = await db.select({ id: cards.id }).from(cards).where(eq(cards.publicSlug, cardSlug));
+    if (!candidate) fail("Verification code is invalid or expired.", 403);
+    const verified = await db.transaction(async tx => {
+      await lockPrintedStock(tx);
+      const card = await universalCodeCard(tx, candidate.id);
+      if (!card.isPromotional) return null;
+      const [challenge] = await tx.select().from(promotionalEmailChallenges).where(and(eq(promotionalEmailChallenges.id, verificationId),
+        eq(promotionalEmailChallenges.cardId, card.id), eq(promotionalEmailChallenges.email, email))).for("update");
+      if (!challenge || challenge.attempts >= 5 || challenge.verifiedAt || challenge.consumedAt || challenge.expiresAt.getTime() <= Date.now()) return null;
+      await tx.update(promotionalEmailChallenges).set({ attempts: challenge.attempts + 1 }).where(eq(promotionalEmailChallenges.id, challenge.id));
+      if (!timingSafeEqual(Buffer.from(challenge.codeHash, "hex"), Buffer.from(promotionalCodeHash(challenge.id, challenge.version, code), "hex"))) return null;
+      await tx.update(promotionalEmailChallenges).set({ verifiedAt: new Date(), expiresAt: new Date(Date.now() + 15 * 60_000) }).where(eq(promotionalEmailChallenges.id, challenge.id));
+      return { cardId: card.id, id: challenge.id, version: challenge.version };
+    });
+    if (!verified) fail("Verification code is invalid, expired or has too many attempts. Request a new code.", 403);
+    return { claimToken: await issuePromotionalClaimToken(verified.cardId, verified.id, verified.version), email, expiresInSeconds: 900 };
+  });
+
   app.post("/cards/:cardSlug/invoice-activation", { bodyLimit: 1024 }, async (request, reply) => {
     await limit(request);
     reply.header("Cache-Control", "no-store");
@@ -338,11 +408,11 @@ export const customerRoutes: FastifyPluginAsync = async app => {
         : (await tx.insert(customerProfiles).values({ ...fields, publicSlug: `client-${randomBytes(9).toString("hex")}`, published: false }).returning())[0]!.id;
       await ensureProfileHandle(tx, profileId, input.profile.displayName);
       const [created] = await tx.insert(customerAccounts).values({ email: input.email, passwordHash, profileId,
-        ...(claim.orderId ? { emailVerifiedAt: new Date() } : {}) })
+        ...(claim.orderId || claim.promoChallengeId ? { emailVerifiedAt: new Date() } : {}) })
         .onConflictDoNothing({ target: customerAccounts.email }).returning();
       if (!created) fail("This email already has an account. Sign in instead.");
       await saveProfile(tx, created.profileId, input.profile);
-      await finishClaim(tx, card, created, request.id, profileId, claim.orderProfileId, claim.version);
+      await finishClaim(tx, card, created, request.id, profileId, claim.orderProfileId, claim.promoChallengeId ? undefined : claim.version, claim.promoChallengeId);
       return created;
     });
     reply.header("Cache-Control", "no-store");
@@ -395,11 +465,11 @@ export const customerRoutes: FastifyPluginAsync = async app => {
     await db.transaction(async tx => {
       await lockPrintedStock(tx);
       const card = await claimable(tx, token, account.email);
-      if (token.orderId && !account.emailVerifiedAt) await tx.update(customerAccounts).set({ emailVerifiedAt: new Date() }).where(eq(customerAccounts.id, account.id));
+      if ((token.orderId || token.promoChallengeId) && !account.emailVerifiedAt) await tx.update(customerAccounts).set({ emailVerifiedAt: new Date() }).where(eq(customerAccounts.id, account.id));
       const profileId = token.orderProfileId ? (await pendingOrderProfile(tx, token.orderProfileId)).slot.profileId : account.profileId;
       await ensureProfileHandle(tx, profileId, input.profile.displayName);
       await saveProfile(tx, profileId, input.profile);
-      await finishClaim(tx, card, account, request.id, profileId, token.orderProfileId, token.version);
+      await finishClaim(tx, card, account, request.id, profileId, token.orderProfileId, token.promoChallengeId ? undefined : token.version, token.promoChallengeId);
     });
     return { claimed: true };
   });

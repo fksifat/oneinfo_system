@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { NfcUtilitySchema, NfcVcardSchema } from "@oneinfo/contracts";
+import { contactVcard, NfcUtilitySchema, NfcVcardSchema } from "@oneinfo/contracts";
 import { api, type Credentials } from "./api.js";
 import { NfcInspector, type NfcReadResult } from "./NfcInspector.js";
 
@@ -14,6 +14,11 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
   const [sessions, setSessions] = useState<Session[]>([]);
   const [recordType, setRecordType] = useState("URL");
   const [value, setValue] = useState("");
+  const [vcardMode, setVcardMode] = useState("FORM");
+  const [contact, setContact] = useState({ displayName: "", phone: "", email: "", company: "", headline: "", website: "" });
+  const content = recordType === "VCARD" && vcardMode === "FORM"
+    ? contact.displayName.trim() ? contactVcard({ ...contact, displayName: contact.displayName.trim() }) : ""
+    : value;
   const [confirmed, setConfirmed] = useState(false);
   const [eraseConfirmed, setEraseConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,10 +69,10 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
     if (operation === "WRITE" && !confirmed) { setError("Confirm that you want to replace the target tag's existing content."); return; }
     if (operation === "ERASE" && !eraseConfirmed) { setError("Confirm that you want to erase the target tag's NDEF content."); return; }
     if (operation === "WRITE" && recordType === "VCARD") {
-      const vcard = NfcVcardSchema.safeParse(value);
+      const vcard = NfcVcardSchema.safeParse(content);
       if (!vcard.success) { setError(vcard.error.issues[0]?.message ?? "Check the vCard format"); return; }
     }
-    const parsed = NfcUtilitySchema.safeParse(operation === "ERASE" ? { operation, overwriteConfirmed: eraseConfirmed } : operation === "WRITE" ? { operation, recordType, value, overwriteConfirmed: confirmed } : { operation });
+    const parsed = NfcUtilitySchema.safeParse(operation === "ERASE" ? { operation, overwriteConfirmed: eraseConfirmed } : operation === "WRITE" ? { operation, recordType, value: content, overwriteConfirmed: confirmed } : { operation });
     if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? "Check NFC content and replacement confirmation"); return; }
     setBusy(true);
     try {
@@ -105,11 +110,23 @@ export function NfcTools({ credentials, connected, onMessage }: { credentials: C
       <section className="panel tool-editor"><p className="section-label">01 / INSPECT</p><h2>What's on this tag?</h2><p>Read the UID, NDEF records, capacity, technologies and writable status.</p><button disabled={busy || Boolean(pending)} onClick={() => void start("READ")}>Read NFC tag</button><hr /><p className="section-label">02 / WRITE</p><h2>Put something useful on it.</h2>
         <form onSubmit={(event) => { event.preventDefault(); void start("WRITE"); }}>
           <label>Content type<select value={recordType} onChange={(event) => { setRecordType(event.target.value); setValue(""); setConfirmed(false); setError(""); }}><option value="URL">Website link</option><option value="TEXT">Plain text</option><option value="VCARD">Contact (vCard / .vcf)</option></select></label>
-          {recordType === "VCARD" && <><label>Load a vCard file<input type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" onChange={(event) => { void loadVcard(event.target.files?.[0]); event.target.value = ""; }} /></label><p>Load one .vcf contact or paste its contents below (vCard 2.1, 3.0 or 4.0, with a full name, up to 2048 bytes). The contact is stored directly on the tag for offline reading; it will not update if the client's profile changes. Contact import support varies by phone. This replaces the online link.</p></>}
-          <label>{recordType === "URL" ? "HTTP or HTTPS link" : recordType === "VCARD" ? "vCard contact data" : "Text content"}<textarea required rows={recordType === "VCARD" ? 9 : 4} maxLength={2048} value={value} placeholder={recordType === "URL" ? "https://example.com" : recordType === "VCARD" ? "BEGIN:VCARD\nVERSION:3.0\nFN:Full Name\nN:;Full Name;;;\nTEL:+8801712345678\nEMAIL:name@example.com\nEND:VCARD" : "Write a note, product detail or short message…"} onChange={(event) => { setValue(event.target.value); setConfirmed(false); }} /></label>
-          <small>{new TextEncoder().encode(value).length} content bytes · phone checks actual NDEF size against tag capacity</small>
+          {recordType === "VCARD" && <>
+            <label>Contact entry<select name="vcard-entry" value={vcardMode} onChange={(event) => { setVcardMode(event.target.value); setConfirmed(false); setError(""); }}><option value="FORM">Enter contact details</option><option value="FILE">Load or paste a vCard</option></select></label>
+            {vcardMode === "FORM" && <div className="vcard-fields">
+              <label>Full name<input name="vcard-name" required maxLength={120} autoComplete="off" value={contact.displayName} onChange={(event) => { setContact({ ...contact, displayName: event.target.value }); setConfirmed(false); }} /></label>
+              <label>Phone<input name="vcard-phone" type="tel" maxLength={40} autoComplete="off" value={contact.phone} onChange={(event) => { setContact({ ...contact, phone: event.target.value }); setConfirmed(false); }} /></label>
+              <label>Email<input name="vcard-email" type="email" maxLength={254} autoComplete="off" value={contact.email} onChange={(event) => { setContact({ ...contact, email: event.target.value }); setConfirmed(false); }} /></label>
+              <label>Company<input name="vcard-company" maxLength={120} autoComplete="off" value={contact.company} onChange={(event) => { setContact({ ...contact, company: event.target.value }); setConfirmed(false); }} /></label>
+              <label>Job title<input name="vcard-title" maxLength={160} autoComplete="off" value={contact.headline} onChange={(event) => { setContact({ ...contact, headline: event.target.value }); setConfirmed(false); }} /></label>
+              <label>Website<input name="vcard-website" type="url" placeholder="https://example.com" maxLength={300} autoComplete="off" value={contact.website} onChange={(event) => { setContact({ ...contact, website: event.target.value }); setConfirmed(false); }} /></label>
+            </div>}
+            {vcardMode === "FILE" && <label>Load a vCard file<input type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" onChange={(event) => { void loadVcard(event.target.files?.[0]); event.target.value = ""; }} /></label>}
+            <p>{vcardMode === "FORM" ? "Only the full name is required. The contact is generated automatically from these fields." : "Load one .vcf contact or paste its contents below (vCard 2.1, 3.0 or 4.0, with a full name)."} Up to 2048 bytes. The contact is saved on the tag for offline reading and does not update with the client profile. Contact import support varies by phone. This replaces the online link.</p>
+          </>}
+          {(recordType !== "VCARD" || vcardMode === "FILE") && <label>{recordType === "URL" ? "HTTP or HTTPS link" : recordType === "VCARD" ? "vCard contact data" : "Text content"}<textarea required rows={recordType === "VCARD" ? 9 : 4} maxLength={2048} value={value} placeholder={recordType === "URL" ? "https://example.com" : recordType === "VCARD" ? "BEGIN:VCARD\nVERSION:3.0\nFN:Full Name\nN:;Full Name;;;\nTEL:+8801712345678\nEMAIL:name@example.com\nEND:VCARD" : "Write a note, product detail or short message…"} onChange={(event) => { setValue(event.target.value); setConfirmed(false); }} /></label>}
+          <small>{new TextEncoder().encode(content).length} content bytes · phone checks actual NDEF size against tag capacity</small>
           <label className="overwrite-confirm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />Replace all existing NDEF records on the tag I tap.</label>
-          <button disabled={busy || Boolean(pending) || !confirmed || !value.trim()}>Write &amp; verify tag</button>
+          <button disabled={busy || Boolean(pending) || !confirmed || !content.trim()}>Write &amp; verify tag</button>
         </form><hr /><p className="section-label">03 / ERASE</p><h2>Empty this tag.</h2><p>Remove all NDEF links and text. The tag stays reusable and its UID stays unchanged. This does not securely wipe chip memory.</p><label className="overwrite-confirm"><input type="checkbox" checked={eraseConfirmed} onChange={(event) => setEraseConfirmed(event.target.checked)} />Erase all NDEF content on the tag I tap.</label><button className="danger-button" disabled={busy || Boolean(pending) || !eraseConfirmed} onClick={() => void start("ERASE")}>Erase NFC tag</button><p className="tool-footnote">These tools do not complete production jobs or approve QC. Changing a production card's physical content does not update its saved production records.</p>
       </section>
       <section className="panel tool-activity"><div className="activity-heading"><div><p className="section-label">LIVE ACTIVITY</p><h2>Phone &amp; desktop, together</h2></div><button className="text-button" onClick={() => void refresh().catch((error: Error) => setError(error.message))}>Refresh</button></div><p>Latest 20 operations from this station, kept for one hour while the API runs.</p>

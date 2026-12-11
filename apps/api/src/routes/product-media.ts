@@ -14,6 +14,7 @@ import { allowAuthAttempt } from "../domain/auth-attempts.js";
 import { db } from "../db/client.js";
 import { cardActivationSecrets, cards, storeOrders, companyEmployees } from "../db/schema.js";
 import { and, eq, gt } from "drizzle-orm";
+import { promotionalClaimable } from "../domain/promotional-activation.js";
 import { invoiceActivationTarget } from "../domain/order-invoice.js";
 import { OrderDesignFileIdSchema, orderDesignExtensions, orderDesignMaxBytes } from "@oneinfo/contracts";
 import { orderDesignDirectory, orderDesignExists, validOrderDesign } from "../domain/order-design.js";
@@ -138,7 +139,9 @@ export const productMediaRoutes: FastifyPluginAsync = async app => {
         subject = `employee:${employee.profileId}`;
       } else if (kind === "profile-claim") {
         const claim = await readClaimToken(request.headers.authorization?.replace(/^Bearer /, "") ?? "");
-        if (claim.orderProfileId) {
+        if (claim.promoChallengeId) {
+          await db.transaction(async tx => { await lockPrintedStock(tx); await promotionalClaimable(tx, claim.cardId, claim.promoChallengeId!, claim.version!); });
+        } else if (claim.orderProfileId) {
           await db.transaction(async tx => { await lockPrintedStock(tx); await orderProfileClaimable(tx, claim.cardId, claim.orderProfileId!); });
         } else if (claim.orderId) {
           if (!await invoiceActivationTarget(and(eq(storeOrders.id, claim.orderId), eq(cards.id, claim.cardId)))) {

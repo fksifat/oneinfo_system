@@ -17,7 +17,7 @@ import oneinfoLogo from "../../../sites/storefront/assets/oneinfo-logo.svg";
 
 type Draft = Omit<z.infer<typeof CustomerProfileSchema>, "links"> & { links: EditableProfileLink[] };
 type CardResponse = { status: "PROFILE"; canShareContact?: boolean | undefined; crmEnabled?: boolean | undefined; profile: PublicProfileData["profile"]; links: PublicProfileData["links"] } |
-  { status: "ACTIVATION_REQUIRED"; activationMethod?: "SECRET" | "INVOICE" } | { status: "UNAVAILABLE" };
+  { status: "ACTIVATION_REQUIRED"; activationMethod?: "SECRET" | "INVOICE" | "PROMOTIONAL_EMAIL" } | { status: "UNAVAILABLE" };
 const emptyProfile: Draft = { displayName: "", headline: "", company: "", bio: "", phone: "", email: "", website: "", avatarUrl: "", theme: "MIDNIGHT", links: [], profileMode: "BUSINESS", modeContent: {} };
 const API_URL = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:3001";
 const isPreviewableLink = (link: Draft["links"][number]) =>
@@ -310,6 +310,10 @@ export function CardPortal({
   initialCard?: CardResponse | undefined;
 }) {
   const claimKey = `oneinfo.card-claim.${slug}`;
+  const claimEmailKey = `${claimKey}.email`;
+  const [verifiedEmail, setVerifiedEmail] = useState(() => sessionStorage.getItem(claimEmailKey) ?? "");
+  const [verificationId, setVerificationId] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [claimToken, setClaimToken] = useState(() => sessionStorage.getItem(claimKey) ?? "");
   const [token, setToken] = useState(() => sessionStorage.getItem("oneinfo.customer.token") ?? "");
   const initialMode = () => window.location.pathname.endsWith("/edit") && sessionStorage.getItem("oneinfo.customer.token") ? "loading-owner" : window.location.pathname.endsWith("/signup") && sessionStorage.getItem(claimKey) ? "signup" :
@@ -319,7 +323,7 @@ export function CardPortal({
   const [secretCode, setSecretCode] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [activationMessage, setActivationMessage] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(verifiedEmail);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [studioTab, setStudioTab] = useState<"edit" | "settings" | "contacts" | "preview">("edit");
@@ -356,7 +360,7 @@ export function CardPortal({
     window.history.pushState(null, "", `${base}${next === "public" ? "" : next === "details" ? "/edit" : `/${next}`}`);
   };
 
-  const clearClaim = () => { sessionStorage.removeItem(claimKey); setClaimToken(""); };
+  const clearClaim = () => { sessionStorage.removeItem(claimKey); sessionStorage.removeItem(claimEmailKey); setClaimToken(""); };
   const refresh = async () => {
     const result = await customerApi<CardResponse>(`/cards/${encodeURIComponent(slug)}`);
     setCard(result);
@@ -431,6 +435,15 @@ export function CardPortal({
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Enter the secret code supplied with your card.");
     const result = await customerApi<{ claimToken: string }>(`/cards/${encodeURIComponent(slug)}/activate`, "POST", parsed.data);
     sessionStorage.setItem(claimKey, result.claimToken); setClaimToken(result.claimToken); setSecretCode(""); navigate("signup");
+  }); };
+  const sendPromotionalEmail = (event?: FormEvent) => { event?.preventDefault(); void run(async () => {
+    const result = await customerApi<{ verificationId: string; message: string }>(`/cards/${encodeURIComponent(slug)}/promotional-email`, "POST", { email });
+    setVerificationId(result.verificationId); setEmailCode(""); setActivationMessage(result.message);
+  }); };
+  const verifyPromotionalEmail = (event: FormEvent) => { event.preventDefault(); void run(async () => {
+    const result = await customerApi<{ claimToken: string; email: string }>(`/cards/${encodeURIComponent(slug)}/promotional-verify`, "POST", { email, verificationId, code: emailCode });
+    sessionStorage.setItem(claimKey, result.claimToken); sessionStorage.setItem(claimEmailKey, result.email);
+    setClaimToken(result.claimToken); setVerifiedEmail(result.email); setEmail(result.email); setEmailCode(""); setActivationMessage(""); navigate("signup");
   }); };
   const activateInvoice = (event: FormEvent) => { event.preventDefault(); void run(async () => {
     const result = await customerApi<{ message: string }>(`/cards/${encodeURIComponent(slug)}/invoice-activation`, "POST", { invoiceNumber });
@@ -519,6 +532,7 @@ export function CardPortal({
   }
 
   const isEditor = mode === "details" || (mode === "signup" && Boolean(claimToken));
+  const promotionalActivation = card.status === "ACTIVATION_REQUIRED" && card.activationMethod === "PROMOTIONAL_EMAIL";
   const invoiceActivation = card.status === "ACTIVATION_REQUIRED" && card.activationMethod === "INVOICE";
 
   if (!isEditor) {
@@ -554,7 +568,7 @@ export function CardPortal({
               <>
                 <h1 className="portal-auth-title">Activate your card</h1>
                 <p className="portal-auth-subtitle">
-                  {invoiceActivation
+                  {promotionalActivation ? "Enter your email to receive a verification code. Once verified, create your account and personalize your profile." : invoiceActivation
                     ? "Enter the invoice number from your order. After delivery we’ll send a verification link to your order email."
                     : "Enter the private secret code supplied with your card. Then create your account and save your public profile."}
                 </p>
@@ -563,7 +577,14 @@ export function CardPortal({
                     Continue account setup
                   </button>
                 )}
-                {invoiceActivation ? (
+                {promotionalActivation ? (
+                  <form onSubmit={verificationId ? verifyPromotionalEmail : sendPromotionalEmail} className="portal-auth-form">
+                    <label className="portal-auth-label"><span>Email address</span><input type="email" autoComplete="email" required maxLength={254} value={email} readOnly={Boolean(verificationId)} onChange={event => setEmail(event.target.value)} className="portal-auth-input" /></label>
+                    {verificationId && <label className="portal-auth-label"><span>Email verification code</span><input autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={emailCode} onChange={event => setEmailCode(event.target.value)} className="portal-auth-input" placeholder="6-digit code" /></label>}
+                    <button className="portal-btn-submit" disabled={busy}>{busy ? "Please wait…" : verificationId ? "Verify email & continue" : "Send verification code"}</button>
+                    {verificationId && <><button type="button" className="quiet" disabled={busy} onClick={() => sendPromotionalEmail()}>Resend code</button><button type="button" className="quiet" disabled={busy} onClick={() => { setVerificationId(""); setEmailCode(""); setActivationMessage(""); }}>Use a different email</button></>}
+                  </form>
+                ) : invoiceActivation ? (
                   <form onSubmit={activateInvoice} className="portal-auth-form">
                     <label className="portal-auth-label">
                       <span>Invoice number</span>
@@ -865,7 +886,7 @@ export function CardPortal({
                     </legend>
                     <label>
                       Account email
-                      <input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)} />
+                      <input type="email" autoComplete="username" required readOnly={Boolean(verifiedEmail)} value={email} onChange={event => setEmail(event.target.value)} />
                     </label>
                     <label>
                       Password (at least 12 characters)

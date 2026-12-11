@@ -642,6 +642,69 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
 
   const promote = (id: string, auth = headers) => app.inject({ method: "POST", url: `/api/v1/production/cards/${id}/promotional`, headers: auth });
 
+  async function promoEmail(card: { publicSlug: string }, email = "promo-email@example.com") {
+    const response = await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.publicSlug}/promotional-email`, payload: { email } });
+    expect(response.statusCode, response.body).toBe(200);
+    const mail = [...vi.mocked(globalThis.fetch).mock.calls].reverse().map(call => { try { return JSON.parse(String(call[1]?.body)); } catch { return {}; } }).find(mail => mail.subject === "Verify your Oneinfo promotional card");
+    const code = /code is (\d{6})/.exec(mail.text)![1]!;
+    expect(mail.to).toEqual([email]); expect(response.json().code).toBeUndefined();
+    return { verificationId: response.json().verificationId, email, code };
+  }
+  const verifyPromo = (slug: string, payload: object) => app.inject({ method: "POST", url: `/api/v1/customer/cards/${slug}/promotional-verify`, payload });
+
+  it("verifies a promotional recipient by email before signup, photo upload and permanent ownership", async () => {
+    const card = await readyForClaim(); await promote(card.id);
+    expect(await request(`/api/v1/customer/cards/${card.publicSlug}`)).toMatchObject({ activationMethod: "PROMOTIONAL_EMAIL" });
+    const sent = await promoEmail(card);
+    const verified = await verifyPromo(card.publicSlug, sent);
+    expect(verified.statusCode, verified.body).toBe(200);
+    const token = verified.json().claimToken;
+    expect((await signup(token, "different@example.com")).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: "/api/v1/product-media/profile-claim/gif", headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(415);
+    const completed = await signup(token, sent.email);
+    expect(completed.statusCode, completed.body).toBe(201);
+    expect((await client.db.select().from(schema.customerAccounts))[0]!.emailVerifiedAt).toBeTruthy();
+    expect((await client.db.select().from(schema.promotionalEmailChallenges))[0]!.consumedAt).toBeTruthy();
+    expect((await request(`/api/v1/customer/cards/${card.publicSlug}`)).status).toBe("PROFILE");
+    expect((await signup(token, "reuse@example.com")).statusCode).toBe(409);
+    expect(await client.db.select().from(schema.storeOrders)).toHaveLength(0);
+    expect(await client.db.select().from(schema.cardActivationSecrets)).toHaveLength(0);
+  });
+
+  it("limits wrong promotional email codes and prevents cross-card verification", async () => {
+    const card = await readyForClaim(), other = await readyForClaim(); await promote(card.id); await promote(other.id);
+    const sent = await promoEmail(card);
+    expect((await verifyPromo(other.publicSlug, sent)).statusCode).toBe(403);
+    for (let count = 0; count < 5; count++) expect((await verifyPromo(card.publicSlug, { ...sent, code: sent.code === "111111" ? "222222" : "111111" })).statusCode).toBe(403);
+    expect((await client.db.select().from(schema.promotionalEmailChallenges))[0]!.attempts).toBe(5);
+    expect((await verifyPromo(card.publicSlug, sent)).statusCode).toBe(403);
+    expect(await client.db.select().from(schema.customerAccounts)).toHaveLength(0);
+  });
+
+  it("expires promotional email codes and invalidates old signup grants after a resend", async () => {
+    const card = await readyForClaim(); await promote(card.id);
+    const sent = await promoEmail(card);
+    const grant = await verifyPromo(card.publicSlug, sent);
+    expect(grant.statusCode).toBe(200);
+    expect((await verifyPromo(card.publicSlug, sent)).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: `/api/v1/customer/cards/${card.publicSlug}/promotional-email`, payload: { email: sent.email } })).statusCode).toBe(429);
+    await client.db.delete(schema.auditLogs).where(eq(schema.auditLogs.action, "AUTH_ATTEMPT"));
+    const resent = await promoEmail(card);
+    expect((await signup(grant.json().claimToken, sent.email)).statusCode).toBe(401);
+    await client.db.update(schema.promotionalEmailChallenges).set({ expiresAt: new Date(Date.now() - 1000) });
+    expect((await verifyPromo(card.publicSlug, resent)).statusCode).toBe(403);
+  });
+
+  it("handles email-provider failure and rejects non-promotional activation requests", async () => {
+    const regular = await readyForClaim();
+    const url = `/api/v1/customer/cards/${regular.publicSlug}/promotional-email`;
+    expect((await app.inject({ method: "POST", url, payload: { email: "ordinary@example.com" } })).statusCode).toBe(409);
+    await promote(regular.id);
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    expect((await app.inject({ method: "POST", url, payload: { email: "provider-fail@example.com" } })).statusCode).toBe(503);
+    expect(await client.db.select().from(schema.promotionalEmailChallenges)).toHaveLength(0);
+  });
+
   it("issues a promotional card without an order, then activates it with its own secret code", async () => {
     const card = await readyForClaim();
     expect((await promote(card.id)).statusCode).toBe(200);
