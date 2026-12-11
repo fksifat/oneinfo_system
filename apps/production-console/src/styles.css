@@ -156,6 +156,8 @@ footer { min-height: 50px; padding: 12px var(--page-inset); background: white; b
 .tool-editor > button { margin:4px 0 12px; }
 .tool-editor hr { border:0; border-top:1px solid #e3eaed; margin:20px 0 24px; }
 .tool-editor form { display:grid; gap:16px; }
+.vcard-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+@media (max-width:500px) { .vcard-fields { grid-template-columns:1fr; } }
 .tool-editor form small { color:#6b7d87; font-size:.72rem; line-height:1.6; }
 .tool-editor textarea { resize:vertical; min-height:110px; }
 .overwrite-confirm { display:flex; align-items:start; gap:10px; font-weight:500; line-height:1.5; }

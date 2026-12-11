@@ -451,15 +451,20 @@ try {
         await set('.production-controls select','NOT_READY');await until(`!!document.querySelector('table')&&!document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
         await set('.production-controls select','');await until(`document.querySelectorAll('table tbody tr').length>1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
         await set('.production-controls select','PROMOTIONAL');await until(`document.querySelectorAll('table tbody tr').length===1&&document.querySelector('table').textContent.includes(${JSON.stringify(promoCard.publicSlug)})`);
-        await click('Generate secret code');await until(`!!document.querySelector('.activation-code-control .private-code')`);
-        assert.equal((await connection.db.select().from(schema.cards).where(eq(schema.cards.id,promoCard.id)))[0].inventoryStatus,'RESERVED');
-        await until(`document.querySelector('table')?.textContent.includes('RESERVED')`);
-        const promoLayout=await evaluate(`(()=>{const box=document.querySelector('.private-code').getBoundingClientRect(),table=document.querySelector('.inventory-table .data-table').getBoundingClientRect();return {codeRight:box.right,tableRight:table.right,passportHeight:document.querySelector('.card-cell-actions button').getBoundingClientRect().height}})()`);
-        assert.ok(promoLayout.codeRight<=promoLayout.tableRight+1,'Promotional secret code is clipped');
-        assert.ok(promoLayout.passportHeight<40,'Passport action wraps vertically');
-
-        await inspect('admin-promotional-secret-'+width);
-        console.log('Promotional designation in Production, refresh persistence, Admin filtering and secret-code generation PASS');
+        assert.equal(await evaluate(`!![...document.querySelectorAll('a')].find(a=>a.textContent==='Activate by email ↗')`),true);
+        assert.equal(await evaluate(`!!document.querySelector('.activation-code-control')`),false);
+        await inspect('admin-promotional-email-'+width);
+        await command('Page.navigate',{url:`http://127.0.0.1:5174/c/${promoCard.publicSlug}`});await until(`!!document.querySelector('input[autocomplete=email]')`);
+        assert.equal(await evaluate(`document.body.innerText.includes('Secret code')`),false);
+        await fill('Email address','promo-browser@example.com');await click('Send verification code');await until(`!!document.querySelector('input[autocomplete=one-time-code]')`);
+        const promoMail=emails.find(mail=>mail.subject==='Verify your Oneinfo promotional card'&&mail.to.includes('promo-browser@example.com'));
+        assert.ok(promoMail,'Missing promotional verification email');
+        await fill('Email verification code',promoMail.text.match(/code is (\d{6})/)[1]);await click('Verify email & continue');await until(`!!document.querySelector('input[autocomplete=new-password]')`);
+        assert.equal(await evaluate(`document.querySelector('input[autocomplete=username]').readOnly`),true);
+        await fill('Password','a secure browser test password');await fill('Full name','Promotional Email Client');await uploadPhoto();await click('Create account & save profile');await until(`document.querySelector('h1')?.textContent==='Promotional Email Client'`);
+        assert.equal((await api(`/api/v1/customer/cards/${promoCard.publicSlug}`)).status,'PROFILE');await inspect('customer-promotional-email-'+width);
+        await evaluate(`sessionStorage.removeItem('oneinfo.customer.token')`);
+        console.log('Promotional designation, Admin filtering, email OTP, account/photo setup and public profile PASS');
         await command('Page.navigate',{url:`http://127.0.0.1:5173/?batch=${promoBatch.id}#production`});
         await until(`!!document.querySelector('.workspace-nav')`);
 
@@ -480,12 +485,19 @@ try {
         backupCorrupt=true;await click('Download backup');await until(`document.querySelector('.database-backups [role=alert]')?.textContent.includes('integrity check')`);assert.equal(await evaluate(`document.querySelectorAll('.backup-record').length`),1);backupCorrupt=false;
         console.log('Database backup create/download/history, persistent errors and corrupt download rejection PASS (browser fixture; no production dump invoked)');
       }
+      if(label==='NFC tools'&&width!==1440){await set('.tool-editor select','VCARD');await set('input[name="vcard-name"]','Responsive Contact');await inspect('production-vcard-form-'+width);}
       if(label==='NFC tools'&&width===1440){
-        const complete=async(operation,value)=>{const task=await api('/api/v1/local-nfc/device/read-tasks/next?vcard=1',undefined,deviceHeaders);assert.equal(task.utility.operation,operation);const records=operation==='ERASE'?[{tnf:0,type:'',payloadHex:''}]:task.utility.recordType==='VCARD'?[{tnf:2,type:'text/vcard',payloadHex:Buffer.from(value).toString('hex'),payloadText:value}]:[{tnf:1,type:'U',payloadHex:'00',uri:value}];await api(`/api/v1/local-nfc/device/read-tasks/${task.sessionId}/result`,{uid:'AABBCCDD',techList:['Ndef'],ndefFormatted:true,writable:true,maxSize:888,messageSize:42,records},deviceHeaders);await until(`!!document.querySelector('.tag-facts')&&document.querySelector('.tag-facts').textContent.includes('AABBCCDD')`);};
+        const complete=async(operation,value)=>{const task=await api('/api/v1/local-nfc/device/read-tasks/next?vcard=1',undefined,deviceHeaders);assert.equal(task.utility.operation,operation);if(operation==='WRITE')assert.equal(task.utility.value,value);const records=operation==='ERASE'?[{tnf:0,type:'',payloadHex:''}]:task.utility.recordType==='VCARD'?[{tnf:2,type:'text/vcard',payloadHex:Buffer.from(value).toString('hex'),payloadText:value}]:[{tnf:1,type:'U',payloadHex:'00',uri:value}];await api(`/api/v1/local-nfc/device/read-tasks/${task.sessionId}/result`,{uid:'AABBCCDD',techList:['Ndef'],ndefFormatted:true,writable:true,maxSize:888,messageSize:42,records},deviceHeaders);await until(`!!document.querySelector('.tag-facts')&&document.querySelector('.tag-facts').textContent.includes('AABBCCDD')`);};
         await click('Read NFC tag');await until(`!!document.querySelector('.waiting-banner')`);await complete('READ','https://example.com/read');
         await set('.tool-editor textarea','invalid URL');await evaluate(`document.querySelector('.overwrite-confirm input').click()`);await click('Write & verify tag');await until(`!!document.querySelector('.tool-error[role=alert]')`);await delay(1700);assert.equal(await evaluate(`!!document.querySelector('.tool-error[role=alert]')`),true);
         await set('.tool-editor textarea','https://example.com/write');assert.equal(await evaluate(`document.querySelector('.tool-editor form button').disabled`),true);await evaluate(`document.querySelector('.overwrite-confirm input').click()`);await click('Write & verify tag');await until(`!!document.querySelector('.waiting-banner')`);await complete('WRITE','https://example.com/write');await until(`!document.querySelector('.waiting-banner')`);
-        await set('.tool-editor select','VCARD');assert.equal(await evaluate(`!!document.querySelector('.tool-editor input[type=file]')`),true);
+        await set('.tool-editor select','VCARD');assert.equal(await evaluate(`!!document.querySelector('input[name="vcard-name"]')&&!document.querySelector('.tool-editor textarea')`),true);
+        await set('input[name="vcard-name"]','Form Contact');await set('input[name="vcard-phone"]','+8801712345678');await set('input[name="vcard-email"]','not-email');assert.equal(await evaluate(`document.querySelector('input[name="vcard-email"]').validity.valid`),false);
+        await set('input[name="vcard-email"]','contact@example.com');await set('input[name="vcard-company"]','Oneinfo; Studio');await set('input[name="vcard-title"]','Engineer');await set('input[name="vcard-website"]','https://example.com');
+        await evaluate(`document.querySelector('.overwrite-confirm input').click()`);await set('input[name="vcard-phone"]','+8801812345678');assert.equal(await evaluate(`document.querySelector('.overwrite-confirm input').checked`),false);
+        const formCard='BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Form Contact\r\nN:;Form Contact;;;\r\nORG:Oneinfo\\; Studio\r\nTITLE:Engineer\r\nTEL:+8801812345678\r\nEMAIL:contact@example.com\r\nURL:https://example.com\r\nEND:VCARD\r\n';
+        await evaluate(`document.querySelector('.overwrite-confirm input').click()`);await click('Write & verify tag');await until(`!!document.querySelector('.waiting-banner')`);await complete('WRITE',formCard);await until(`!document.querySelector('.waiting-banner')`);await inspect('production-vcard-form-'+width);
+        await set('.tool-editor select[name="vcard-entry"]','FILE');assert.equal(await evaluate(`!!document.querySelector('.tool-editor input[type=file]')&&!document.querySelector('input[name="vcard-name"]')`),true);
         await set('.tool-editor textarea','not a vcard');await evaluate(`document.querySelector('.overwrite-confirm input').click()`);await click('Write & verify tag');await until(`!!document.querySelector('.tool-error[role=alert]')`);
         const vcard='BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Offline Contact\r\nTEL:+8801712345678\r\nEND:VCARD\r\n';
         await evaluate(`(()=>{const input=document.querySelector('.tool-editor input[type=file]');const files=new DataTransfer();files.items.add(new File([${JSON.stringify(vcard)}],'contact.vcf',{type:'text/vcard'}));input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);await until(`document.querySelector('.tool-editor textarea').value.includes('Offline Contact')`);assert.equal(await evaluate(`document.querySelector('.overwrite-confirm input').checked`),false);

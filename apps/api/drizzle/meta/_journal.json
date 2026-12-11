@@ -211,6 +211,13 @@
       "when": 1796803200000,
       "tag": "0029_promotional_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796950000000,
+      "tag": "0030_promotional_email_activation",
+      "breakpoints": true
     }
   ]
 }

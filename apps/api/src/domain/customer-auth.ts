@@ -48,11 +48,16 @@ export function issueOrderProfileClaimToken(cardId: string, orderProfileId: stri
     .setAudience("oneinfo-card-claim").setSubject(cardId).setIssuedAt().setExpirationTime("15m").sign(key);
 }
 
+export function issuePromotionalClaimToken(cardId: string, promoChallengeId: string, version: string) {
+  return new SignJWT({ promoChallengeId, version }).setProtectedHeader({ alg: "HS256" }).setIssuer(issuer)
+    .setAudience("oneinfo-card-claim").setSubject(cardId).setIssuedAt().setExpirationTime("15m").sign(key);
+}
+
 export async function readClaimToken(token: string) {
   try {
     const { payload } = await jwtVerify(token, key, { issuer, audience: "oneinfo-card-claim", algorithms: ["HS256"] });
     const cardId = z.uuid().parse(payload.sub);
-    return payload.orderProfileId ? { cardId, orderProfileId: z.uuid().parse(payload.orderProfileId) } : payload.orderId ? { cardId, orderId: z.uuid().parse(payload.orderId) }
+    return payload.promoChallengeId ? { cardId, promoChallengeId: z.uuid().parse(payload.promoChallengeId), version: z.uuid().parse(payload.version) } : payload.orderProfileId ? { cardId, orderProfileId: z.uuid().parse(payload.orderProfileId) } : payload.orderId ? { cardId, orderId: z.uuid().parse(payload.orderId) }
       : { cardId, version: z.uuid().parse(payload.version) };
   } catch {
     throw Object.assign(new Error("Activation expired. Scan your card and start activation again."), { statusCode: 401 });

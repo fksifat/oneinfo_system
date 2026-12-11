@@ -265,6 +265,18 @@ export const cardActivationSecrets = pgTable("card_activation_secrets", {
   redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
 });
 
+export const promotionalEmailChallenges = pgTable("promotional_email_challenges", {
+  id: uuid("id").primaryKey().$defaultFn(randomUUID),
+  cardId: uuid("card_id").notNull().references(() => cards.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 254 }).notNull(),
+  version: uuid("version").notNull().$defaultFn(randomUUID),
+  codeHash: varchar("code_hash", { length: 64 }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, table => [uniqueIndex("promotional_email_card_email_unique").on(table.cardId, table.email)]);
+
 export const productionJobs = pgTable(
   "production_jobs",
   {
