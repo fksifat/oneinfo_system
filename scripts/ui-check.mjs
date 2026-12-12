@@ -763,11 +763,17 @@ try {
   const bengaliName='বাংলা নাম',bengaliOldHandle='Oneinfo';
   const bengali=await api('/api/v1/profiles',{publicSlug:'bengali-link-check',displayName:bengaliName,published:true},headers);
   assert.equal(bengali.handle,'বাংলানাম');
+  const nativeBatch=await api('/api/v1/production/batches',{batchCode:'BENGALI-URL-QA',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
+  await api(`/api/v1/production/batches/${nativeBatch.id}/generate-qr`,{},headers);await api(`/api/v1/production/batches/${nativeBatch.id}/confirm-print`,{confirmed:true},headers);
+  const [nativeCard]=await connection.db.select().from(schema.cards).where(eq(schema.cards.batchId,nativeBatch.id));
+  await connection.db.update(schema.cards).set({qcStatus:'PASSED',nfcStatus:'WRITTEN',lifecycleStatus:'QC_PASSED',inventoryStatus:'SALEABLE'}).where(eq(schema.cards.id,nativeCard.id));
+  await api(`/api/v1/profiles/${bengali.id}/assign-card`,{cardId:nativeCard.id},headers);
   await connection.db.update(schema.customerProfiles).set({handle:bengaliOldHandle}).where(eq(schema.customerProfiles.id,bengali.id));
   const {ensureProfileHandle}=await import(pathToFileURL(join(root,'apps/api/dist/domain/profile-handles.js')).href);
   await connection.db.transaction(tx=>ensureProfileHandle(tx,bengali.id,bengaliName));
   for(const handle of [bengali.handle,bengaliOldHandle]){
     await command('Page.navigate',{url:'http://127.0.0.1:5174/'+encodeURIComponent(handle)});await until(`document.querySelector('h1')?.textContent==='বাংলা নাম'`);
+    await until(`decodeURIComponent(location.pathname)==='/বাংলানাম'`);
     await inspect('bengali-profile-'+(handle===bengaliOldHandle?'alias':'native'));
   }
   await command('Page.navigate',{url:'http://127.0.0.1:5174/not-a-profile-handle'});await until(`document.body.innerText.includes('Profile not found.')`);
