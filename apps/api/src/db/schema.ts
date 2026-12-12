@@ -131,6 +131,11 @@ export const customerProfiles = pgTable(
   ],
 );
 
+export const profileHandleAliases = pgTable("profile_handle_aliases", {
+  handle: varchar("handle", { length: 64 }).primaryKey(),
+  profileId: uuid("profile_id").notNull().references(() => customerProfiles.id, { onDelete: "cascade" }),
+}, table => [uniqueIndex("profile_handle_aliases_lower_unique").on(sql`lower(${table.handle})`)]);
+
 export const profileLinks = pgTable(
   "profile_links",
   {

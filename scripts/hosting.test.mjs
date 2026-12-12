@@ -9,9 +9,15 @@ test('Vercel proxies compatibility API URLs to the single VPS backend',()=>{
   assert.equal(config.rewrites.find(rule=>rule.source==='/health').destination,'https://api.oneinfo.online/health');
   assert.equal(existsSync(new URL('../api/index.ts',import.meta.url)),false);
   assert.ok(readFileSync(new URL('../.vercelignore',import.meta.url),'utf8').split(/\r?\n/).includes('api'));
-  const names = config.rewrites.find(rule => rule.source === '/:handle([a-zA-Z0-9]{1,64})');
+  const names = config.rewrites.find(rule => rule.source === '/:handle([^/.]+)');
   assert.equal(names.destination, '/dashboard/index.html');
   assert.ok(config.rewrites.indexOf(names) > config.rewrites.findIndex(rule => rule.source === '/admin'));
+
+  const oneSegment = new RegExp('^/([^/.]+)/?$');
+  assert.ok(oneSegment.test('/বাংলানাম'));
+  assert.ok(oneSegment.test('/'+encodeURIComponent('বাংলানাম')));
+  assert.equal(oneSegment.test('/favicon.ico'),false);
+  assert.equal(oneSegment.test('/assets/logo.svg'),false);
 
   const productsRedirect = config.redirects?.find(rule => rule.source === '/products');
   assert.equal(productsRedirect?.destination, '/#products');

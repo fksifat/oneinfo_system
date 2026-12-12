@@ -7,12 +7,12 @@ import { profileLinkRows } from "../domain/profile-link-rows.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { AssignCardSchema, contactVcard, CreateAdminProfileSchema, UpdateAdminProfileSchema } from "@oneinfo/contracts";
+import { AssignCardSchema, contactVcard, ProfileHandleSchema, CreateAdminProfileSchema, UpdateAdminProfileSchema } from "@oneinfo/contracts";
 import { and, asc, eq, getTableColumns, isNull, isNotNull, notExists, or, sql } from "drizzle-orm";
 import { requireOperator, optionalOperator } from "../auth.js";
 import { config } from "../config.js";
 import { db } from "../db/client.js";
-import { auditLogs, cardBatches, customerAccounts, companies, companyEmployees, cardActivationSecrets, cardEvents, cards, customerProfiles, orderCardAllocations, orderActivationProfiles, profileLinks, storeOrders } from "../db/schema.js";
+import { auditLogs, cardBatches, customerAccounts, companies, companyEmployees, cardActivationSecrets, cardEvents, cards, customerProfiles, orderCardAllocations, orderActivationProfiles, profileHandleAliases, profileLinks, storeOrders } from "../db/schema.js";
 import { parseBody, sendCreated } from "../http.js";
 
 export const publicProfileFields = {
@@ -39,11 +39,11 @@ async function profileWithLinks(profileId: string) {
 export const profileRoutes: FastifyPluginAsync = async (app) => {
   app.get("/handle/:handle", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
-    const { handle } = request.params as { handle: string };
-    if (!/^[a-zA-Z0-9]{1,64}$/.test(handle)) return reply.code(404).send({ message: "Profile not found" });
+    const handle = (request.params as { handle: string }).handle.normalize("NFC");
+    if (!ProfileHandleSchema.safeParse(handle).success) return reply.code(404).send({ message: "Profile not found" });
     const operator = await optionalOperator(request);
     const [profile] = await db.select(publicProfileFields).from(customerProfiles)
-      .where(and(sql`lower(${customerProfiles.handle}) = lower(${handle})`, operator ? undefined : publicProfileAvailable()));
+      .where(and(or(sql`lower(${customerProfiles.handle}) = lower(${handle})`, sql`${customerProfiles.id} in (select ${profileHandleAliases.profileId} from ${profileHandleAliases} where lower(${profileHandleAliases.handle}) = lower(${handle}))`), operator ? undefined : publicProfileAvailable()));
     if (!profile) return reply.code(404).send({ message: "Profile not found" });
     const linked = await db.select({ publicSlug: cards.publicSlug, lifecycleStatus: cards.lifecycleStatus, qcStatus: cards.qcStatus, confirmed: cardBatches.printConfirmedAt }).from(cards)
       .innerJoin(cardBatches, eq(cardBatches.id, cards.batchId)).where(eq(cards.profileId, profile.id)).orderBy(asc(cards.createdAt), asc(cards.id));

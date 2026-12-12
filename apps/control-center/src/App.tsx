@@ -18,7 +18,7 @@ import { CardPassport } from "./CardPassport.js";
 import { CardPortal, PROFILE_THEMES } from "./CardPortal.js";
 import { TeamAdmin, TeamPortal } from "./TeamPortal.js";
 import { ActivationCode } from "./ActivationCode.js";
-import { CreateAdminProfileSchema, HttpUrlSchema, PROFILE_ABOUT_HEADING_MAX_LENGTH, PROFILE_ABOUT_MAX_SECTIONS, PROFILE_BIO_MAX_LENGTH, UpdateAdminProfileSchema, type ProfileTheme } from "@oneinfo/contracts";
+import { CreateAdminProfileSchema, HttpUrlSchema, ProfileHandleSchema, PROFILE_ABOUT_HEADING_MAX_LENGTH, PROFILE_ABOUT_MAX_SECTIONS, PROFILE_BIO_MAX_LENGTH, UpdateAdminProfileSchema, type ProfileTheme } from "@oneinfo/contracts";
 
 type View = "orders" | "custom-orders" | "tracking" | "products" | "reviews" | "overview" | "profiles" | "cards" | "assigned" | "batches" | "stations" | "audit" | "production" | "companies";
 const nav: { id: View; label: string; icon: string }[] = [
@@ -245,8 +245,15 @@ export function App() {
   if (/^\/team\/?$/.test(window.location.pathname)) return <TeamPortal />;
   const cardPath = window.location.pathname.match(/^\/c\/([A-Za-z0-9_-]{1,64})(?:\/(?:signup|login|edit))?\/?$/);
   if (cardPath) return <CardPortal slug={cardPath[1]!} />;
-  const namedPath = window.location.pathname.match(/^\/([A-Za-z0-9]{1,64})\/?$/);
-  if (namedPath && !["admin", "team", "dashboard", "health", "api", "c", "products"].includes(namedPath[1]!.toLowerCase())) return <NamedProfile handle={namedPath[1]!} />;
+  const namedPath = window.location.pathname.match(/^\/([^/]+)\/?$/);
+  if (namedPath) {
+    let handle: string;
+    try { handle = decodeURIComponent(namedPath[1]!).normalize("NFC"); }
+    catch { return <ProfileSkeleton error="Invalid profile link." />; }
+    if (!["admin", "team", "dashboard", "health", "api", "c", "products"].includes(handle.toLowerCase())) {
+      return ProfileHandleSchema.safeParse(handle).success ? <NamedProfile handle={handle} /> : <ProfileSkeleton error="Profile not found." />;
+    }
+  }
   const profileSlug = new URLSearchParams(window.location.search).get("profile");
   if (profileSlug) return <PublicProfile slug={profileSlug} />;
 

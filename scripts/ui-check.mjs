@@ -760,6 +760,18 @@ try {
     await fill('Station code','BROWSER-QA');await click('Register workstation');await until(`document.querySelector('.setup-error')?.textContent.includes('already registered')`);await inspect('production-duplicate-station-'+width);
     await fill('Station code','UI-REGISTER-'+width);await click('Register workstation');await until(`!!document.querySelector('.workspace-nav')`);assert.equal(await evaluate(`!!document.querySelector('.setup-error')`),false);
   }
+  const bengaliName='বাংলা নাম',bengaliOldHandle='Oneinfo';
+  const bengali=await api('/api/v1/profiles',{publicSlug:'bengali-link-check',displayName:bengaliName,published:true},headers);
+  assert.equal(bengali.handle,'বাংলানাম');
+  await connection.db.update(schema.customerProfiles).set({handle:bengaliOldHandle}).where(eq(schema.customerProfiles.id,bengali.id));
+  const {ensureProfileHandle}=await import(pathToFileURL(join(root,'apps/api/dist/domain/profile-handles.js')).href);
+  await connection.db.transaction(tx=>ensureProfileHandle(tx,bengali.id,bengaliName));
+  for(const handle of [bengali.handle,bengaliOldHandle]){
+    await command('Page.navigate',{url:'http://127.0.0.1:5174/'+encodeURIComponent(handle)});await until(`document.querySelector('h1')?.textContent==='বাংলা নাম'`);
+    await inspect('bengali-profile-'+(handle===bengaliOldHandle?'alias':'native'));
+  }
+  await command('Page.navigate',{url:'http://127.0.0.1:5174/not-a-profile-handle'});await until(`document.body.innerText.includes('Profile not found.')`);
+  console.log('Native and legacy Bengali profile links and invalid handle rejection PASS');
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   const flexBatch = await api('/api/v1/production/batches',{batchCode:'UI-ANY-CARD',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
   await api(`/api/v1/production/batches/${flexBatch.id}/generate-qr`,{},headers);

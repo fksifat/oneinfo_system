@@ -7,6 +7,8 @@ export const operatorRoles = [
   "INVENTORY_MANAGER",
   "AUDITOR",
 ] as const;
+export const ProfileHandleSchema = z.string().regex(/^[\p{L}\p{M}\p{N}]{1,64}$/u);
+
 export const OperatorRoleSchema = z.enum(operatorRoles);
 export type OperatorRole = z.infer<typeof OperatorRoleSchema>;
 

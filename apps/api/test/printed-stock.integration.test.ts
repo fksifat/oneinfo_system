@@ -1843,6 +1843,33 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     expect((await make("reserved-name", "Admin")).handle).toBe("AdminProfile");
   });
 
+  it("resolves native Bengali links and preserves a repaired fallback alias without reusing it", async () => {
+    const name = "মোহাম্মদ আশরাফুল ইসলাম ভূঁইয়া রনি";
+    const profile = await request("/api/v1/profiles", { publicSlug: "native-bengali", displayName: name, published: true });
+    expect(profile.handle).toBe(name.replaceAll(" ", "").normalize("NFC"));
+    const nativeUrl = `/api/v1/profiles/handle/${encodeURIComponent(profile.handle)}`;
+    expect((await app.inject({ url: nativeUrl })).json().profile.id).toBe(profile.id);
+    const qr = await app.inject({ url: `/api/v1/profiles/public/${profile.publicSlug}/qr.png` });
+    expect(qr.statusCode).toBe(200);
+    const image = PNG.sync.read(qr.rawPayload);
+    const decoded = jsQR(new Uint8ClampedArray(image.data), image.width, image.height)!;
+    expect(decodeURIComponent(new URL(decoded.data).pathname).slice(1)).toBe(profile.handle);
+    expect((await app.inject({ url: `/api/v1/profiles/handle/${encodeURIComponent(profile.handle.normalize("NFD"))}` })).json().profile.id).toBe(profile.id);
+    await client.db.update(schema.customerProfiles).set({ handle: "Oneinfo" }).where(eq(schema.customerProfiles.id, profile.id));
+    const { ensureProfileHandle } = await import("../src/domain/profile-handles.js");
+    const repaired = await client.db.transaction(tx => ensureProfileHandle(tx, profile.id, name));
+    expect(repaired).toBe(profile.handle);
+    expect((await app.inject({ url: "/api/v1/profiles/handle/oneinfo" })).json().profile.id).toBe(profile.id);
+    const duplicate = await request("/api/v1/profiles", { publicSlug: "native-duplicate", displayName: name, published: true });
+    expect(duplicate.handle).toBe(profile.handle + "2");
+    const brand = await request("/api/v1/profiles", { publicSlug: "brand-after-alias", displayName: "Oneinfo", published: true });
+    expect(brand.handle).toBe("Oneinfo2");
+    expect(await client.db.select().from(schema.profileHandleAliases)).toHaveLength(1);
+    await client.db.update(schema.customerProfiles).set({ published: false }).where(eq(schema.customerProfiles.id, profile.id));
+    expect((await app.inject({ url: nativeUrl })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/api/v1/profiles/handle/Oneinfo" })).statusCode).toBe(404);
+  });
+
   it("counts split custom designs together when validating, reserving and releasing variant stock", async () => {
     const [catalog] = await client.db.select().from(schema.products).where(eq(schema.products.id, productId));
     try {
