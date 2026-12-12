@@ -760,6 +760,24 @@ try {
     await fill('Station code','BROWSER-QA');await click('Register workstation');await until(`document.querySelector('.setup-error')?.textContent.includes('already registered')`);await inspect('production-duplicate-station-'+width);
     await fill('Station code','UI-REGISTER-'+width);await click('Register workstation');await until(`!!document.querySelector('.workspace-nav')`);assert.equal(await evaluate(`!!document.querySelector('.setup-error')`),false);
   }
+  const bengaliName='বাংলা নাম',bengaliOldHandle='Oneinfo';
+  const bengali=await api('/api/v1/profiles',{publicSlug:'bengali-link-check',displayName:bengaliName,published:true},headers);
+  assert.equal(bengali.handle,'বাংলানাম');
+  const nativeBatch=await api('/api/v1/production/batches',{batchCode:'BENGALI-URL-QA',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
+  await api(`/api/v1/production/batches/${nativeBatch.id}/generate-qr`,{},headers);await api(`/api/v1/production/batches/${nativeBatch.id}/confirm-print`,{confirmed:true},headers);
+  const [nativeCard]=await connection.db.select().from(schema.cards).where(eq(schema.cards.batchId,nativeBatch.id));
+  await connection.db.update(schema.cards).set({qcStatus:'PASSED',nfcStatus:'WRITTEN',lifecycleStatus:'QC_PASSED',inventoryStatus:'SALEABLE'}).where(eq(schema.cards.id,nativeCard.id));
+  await api(`/api/v1/profiles/${bengali.id}/assign-card`,{cardId:nativeCard.id},headers);
+  await connection.db.update(schema.customerProfiles).set({handle:bengaliOldHandle}).where(eq(schema.customerProfiles.id,bengali.id));
+  const {ensureProfileHandle}=await import(pathToFileURL(join(root,'apps/api/dist/domain/profile-handles.js')).href);
+  await connection.db.transaction(tx=>ensureProfileHandle(tx,bengali.id,bengaliName));
+  for(const handle of [bengali.handle,bengaliOldHandle]){
+    await command('Page.navigate',{url:'http://127.0.0.1:5174/'+encodeURIComponent(handle)});await until(`document.querySelector('h1')?.textContent==='বাংলা নাম'`);
+    await until(`decodeURIComponent(location.pathname)==='/বাংলানাম'`);
+    await inspect('bengali-profile-'+(handle===bengaliOldHandle?'alias':'native'));
+  }
+  await command('Page.navigate',{url:'http://127.0.0.1:5174/not-a-profile-handle'});await until(`document.body.innerText.includes('Profile not found.')`);
+  console.log('Native and legacy Bengali profile links and invalid handle rejection PASS');
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   const flexBatch = await api('/api/v1/production/batches',{batchCode:'UI-ANY-CARD',productVariantId:'ONEINFO-NFC-CARD',quantity:1},headers);
   await api(`/api/v1/production/batches/${flexBatch.id}/generate-qr`,{},headers);

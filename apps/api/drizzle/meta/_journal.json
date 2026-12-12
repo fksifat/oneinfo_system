@@ -218,6 +218,13 @@
       "when": 1796950000000,
       "tag": "0030_promotional_email_activation",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797050000000,
+      "tag": "0031_unicode_profile_handles",
+      "breakpoints": true
     }
   ]
 }
