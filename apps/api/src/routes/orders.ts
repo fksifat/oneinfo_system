@@ -156,6 +156,19 @@ export const orderRoutes: FastifyPluginAsync = async app => {
     return coupon;
   });
 
+  app.delete("/admin/coupons/:code", async request => {
+    const actor = await requireOperator(request, ["SUPER_ADMIN"]);
+    const { code } = parseBody(z.object({ code: CouponCodeSchema }), request.params);
+    await db.transaction(async tx => {
+      const [coupon] = await tx.delete(storeCoupons).where(eq(storeCoupons.code, code)).returning();
+      if (!coupon) return;
+      await tx.insert(auditLogs).values({ actorId: actor.operatorId, action: "STORE_COUPON_REMOVED",
+        targetType: "store_coupon", targetId: code, requestId: request.id,
+        metadata: { percent: coupon.percent, active: coupon.active } });
+    });
+    return { code };
+  });
+
   app.get("/shipping", async (_request, reply) => {
     reply.header("Cache-Control", "no-store");
     const { wallets, ...settings } = await readCheckoutSettings();
