@@ -60,9 +60,12 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
   const [couponCode, setCouponCode] = useState("");
   const [couponPercent, setCouponPercent] = useState("");
   const [couponActive, setCouponActive] = useState(true);
+  const [loadingCoupons, setLoadingCoupons] = useState(false);
   const [savingCoupon, setSavingCoupon] = useState(false);
+  const [removingCoupon, setRemovingCoupon] = useState<string>();
   const [couponError, setCouponError] = useState("");
   const [couponMessage, setCouponMessage] = useState("");
+  const couponBusy = loadingCoupons || savingCoupon || Boolean(removingCoupon);
   const [metaCapiEnabled, setMetaCapiEnabled] = useState(false);
   const [metaCapiToken, setMetaCapiToken] = useState("");
   const [savingMetaCapi, setSavingMetaCapi] = useState(false);
@@ -212,17 +215,27 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
   }
 
   async function loadCoupons() {
+    setLoadingCoupons(true);
+    setCouponError("");
     try {
       const { items } = await api<{ items: StoreCoupon[] }>(`${path}/admin/coupons`, token);
       setCoupons(items);
     } catch {
       setCouponError("Could not load coupons.");
+    } finally {
+      setLoadingCoupons(false);
     }
+  }
+
+  function resetCouponForm() {
+    setCouponCode("");
+    setCouponPercent("");
+    setCouponActive(true);
   }
 
   async function saveCoupon(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingCoupon) return;
+    if (couponBusy) return;
     setSavingCoupon(true);
     setCouponError("");
     setCouponMessage("");
@@ -233,14 +246,29 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
       });
       setCoupons(previous => [...previous.filter(item => item.code !== coupon.code), coupon]
         .sort((a, b) => a.code.localeCompare(b.code)));
-      setCouponCode("");
-      setCouponPercent("");
-      setCouponActive(true);
+      resetCouponForm();
       setCouponMessage(`${coupon.code} saved.`);
     } catch (error) {
       setCouponError(error instanceof Error ? error.message : "Could not save coupon.");
     } finally {
       setSavingCoupon(false);
+    }
+  }
+
+  async function removeCoupon(code: string) {
+    if (couponBusy || !window.confirm(`Remove coupon ${code}? Customers can no longer use it at checkout.`)) return;
+    setRemovingCoupon(code);
+    setCouponError("");
+    setCouponMessage("");
+    try {
+      await api<{ code: string }>(`${path}/admin/coupons/${encodeURIComponent(code)}`, token, { method: "DELETE" });
+      setCoupons(previous => previous.filter(coupon => coupon.code !== code));
+      if (couponCode === code) resetCouponForm();
+      setCouponMessage(`${code} removed.`);
+    } catch (error) {
+      setCouponError(error instanceof Error ? error.message : "Could not remove coupon.");
+    } finally {
+      setRemovingCoupon(undefined);
     }
   }
 
@@ -871,25 +899,28 @@ export function Orders({ token, settingsOpen, onSettingsOpenChange, customOnly: 
       <section className="store-settings-card">
         <div className="panel-head"><div><h2>Coupons</h2></div></div>
         <form className="store-order-rates store-coupon-form" onSubmit={saveCoupon}>
-
-        <label>Coupon code<input required value={couponCode} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}"
-          onChange={event => setCouponCode(event.target.value.toUpperCase())} disabled={savingCoupon} /></label>
-        <label>Discount (%)<input required type="number" min="1" max="100" value={couponPercent}
-          onChange={event => setCouponPercent(event.target.value)} disabled={savingCoupon} /></label>
-        <label className="store-coupon-active"><input type="checkbox" checked={couponActive}
-          onChange={event => setCouponActive(event.target.checked)} disabled={savingCoupon} /> Active</label>
-        <button disabled={savingCoupon}>{savingCoupon ? "Saving…" : "Save coupon"}</button>
-      </form>
+          <label>Coupon code<input required value={couponCode} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}"
+            onChange={event => setCouponCode(event.target.value.toUpperCase())} disabled={couponBusy} /></label>
+          <label>Discount (%)<input required type="number" min="1" max="100" value={couponPercent}
+            onChange={event => setCouponPercent(event.target.value)} disabled={couponBusy} /></label>
+          <label className="store-coupon-active"><input type="checkbox" checked={couponActive}
+            onChange={event => setCouponActive(event.target.checked)} disabled={couponBusy} /> Active</label>
+          <button disabled={couponBusy}>{savingCoupon ? "Saving…" : "Save coupon"}</button>
+        </form>
         {couponMessage && <p className="store-order-feedback" role="status">{couponMessage}</p>}
-        {couponError && <p className="store-order-feedback is-error" role="alert">{couponError} <button type="button" className="quiet" onClick={() => { setCouponError(""); void loadCoupons(); }}>Reload coupons</button></p>}
+        {couponError && <p className="store-order-feedback is-error" role="alert">{couponError} <button type="button" className="quiet" disabled={couponBusy} onClick={() => void loadCoupons()}>Reload coupons</button></p>}
         <div className="store-coupon-list">{coupons.map(coupon => <div className="store-coupon-row" key={coupon.code}>
-        <span><strong>{coupon.code}</strong> · {coupon.percent}% · {coupon.active ? "Active" : "Inactive"}</span>
-        <button type="button" className="quiet" disabled={savingCoupon} onClick={() => {
-          setCouponCode(coupon.code);
-          setCouponPercent(String(coupon.percent));
-          setCouponActive(coupon.active);
-          setCouponMessage("");
-        }}>Edit {coupon.code}</button>
+          <span><strong>{coupon.code}</strong> · {coupon.percent}% · {coupon.active ? "Active" : "Inactive"}</span>
+          <div className="store-coupon-actions">
+            <button type="button" className="quiet" aria-label={`Edit ${coupon.code}`} disabled={couponBusy} onClick={() => {
+              setCouponCode(coupon.code);
+              setCouponPercent(String(coupon.percent));
+              setCouponActive(coupon.active);
+              setCouponMessage("");
+            }}>Edit</button>
+            <button type="button" className="danger-link" aria-label={`Remove ${coupon.code}`} disabled={couponBusy}
+              onClick={() => void removeCoupon(coupon.code)}>{removingCoupon === coupon.code ? "Removing…" : "Remove"}</button>
+          </div>
       </div>)}</div>
     </section>
       <section className="store-settings-card">
