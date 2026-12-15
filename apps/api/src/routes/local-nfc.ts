@@ -28,7 +28,7 @@ import {
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { hashCredential, requireOperator, requireStation } from "../auth.js";
 import { db } from "../db/client.js";
-import { cards, cardBatches, productionJobs, productionStations, cardVerifications, cardEvents, operators } from "../db/schema.js";
+import { cards, cardBatches, productionJobs, productionStations, cardVerifications, cardEvents, auditLogs, operators } from "../db/schema.js";
 import { claimProductionJob, saveNfcAttempt, saveQualityCheck } from "./jobs.js";
 import { parseBody, sendCreated } from "../http.js";
 
@@ -42,7 +42,6 @@ export function forgetProductionCards(cardIds: string[]) {
   const ids = new Set(cardIds);
   for (const [station, target] of expectedCards) if (ids.has(target.cardId)) expectedCards.delete(station);
   let changed = false;
-  for (const [id, session] of readSessions) if (session.protection && ids.has(session.protection.cardId)) { readSessions.delete(id); changed = true; }
   for (const entries of [sessions, verificationSessions, qrScans]) {
     for (const [id, value] of entries) if (ids.has(value.cardId)) { entries.delete(id); changed = true; }
   }
@@ -121,7 +120,7 @@ function createUtility(stationId: string, utility: NfcUtilityInput, deviceId?: s
 
 function publicReadSession(session: ReadSession) {
   const { protection, ...safe } = session;
-  return { ...safe, ...(protection ? { protection: { cardId: protection.cardId, operation: protection.operation } } : {}) };
+  return { ...safe, ...(protection ? { protection: { scope: protection.scope, operation: protection.operation } } : {}) };
 }
 
 async function createVerification(stationId: string, input: { cardId: string; method: "QR_CAMERA" | "NFC_READ" }, deviceId?: string, id: string = randomUUID()) {
@@ -165,17 +164,19 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
     const operator = await requireOperator(request, ["SUPER_ADMIN", "PRODUCTION_OPERATOR"]);
     const station = await requireStation(request);
     const input = parseBody(NfcProtectionSchema, request.body);
-    const [card] = await db.select().from(cards).where(eq(cards.id, input.cardId)).limit(1);
-    if (!card || card.qrStatus !== "GENERATED" || card.nfcStatus !== "WRITTEN") throw Object.assign(new Error("Write and verify this card's NFC link before changing protection."), { statusCode: 409 });
-    checkExpectedCard(station.stationId, card.id);
     assertStationIdle(station.stationId);
-    const saved = protectionPasswords.get(station.stationId);
-    if (input.useSavedPassword && !saved) throw Object.assign(new Error("Save a workstation protection password first."), { statusCode: 409 });
-    const keyHex = input.useSavedPassword ? decryptNfcKey(saved!.encryptedKey) : await resolveNfcKey(input);
-    assertStationIdle(station.stationId);
+    let protection: NonNullable<ReadSession["protection"]>;
+    if (input.operation === "CHECK") {
+      protection = input;
+    } else {
+      const saved = protectionPasswords.get(station.stationId);
+      if (input.useSavedPassword && !saved) throw Object.assign(new Error("Save a workstation protection password first."), { statusCode: 409 });
+      const encryptedKey = input.useSavedPassword ? saved!.encryptedKey : encryptNfcKey(await resolveNfcKey(input));
+      assertStationIdle(station.stationId);
+      protection = { scope: input.scope, operation: input.operation, encryptedKey, operatorId: operator.operatorId };
+    }
     const session: ReadSession = { id: randomUUID(), stationId: station.stationId, state: "PENDING", createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 2 * 60_000), protection: { cardId: card.id, expectedUrl: card.canonicalUrl,
-        operation: input.operation, encryptedKey: encryptNfcKey(keyHex), operatorId: operator.operatorId } };
+      expiresAt: new Date(Date.now() + 2 * 60_000), protection };
     readSessions.set(session.id, session);
     return sendCreated(reply, publicReadSession(session));
   });
@@ -183,8 +184,9 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
     const device = await requireDevice(request);
     return { name: device.name, stationId: device.stationId };
   });
+  const toolRoles = ["SUPER_ADMIN", "PRODUCTION_OPERATOR", "QUALITY_INSPECTOR"] as const;
   app.post("/utility-sessions", async (request, reply) => {
-    await requireOperator(request, ["SUPER_ADMIN", "PRODUCTION_OPERATOR", "QUALITY_INSPECTOR"]);
+    await requireOperator(request, toolRoles);
     const station = await requireStation(request);
     return sendCreated(reply, createUtility(station.stationId, parseBody(NfcUtilitySchema, request.body)));
   });
@@ -196,7 +198,7 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get("/utility-sessions", async (request) => {
-    await requireOperator(request);
+    await requireOperator(request, toolRoles);
     const station = await requireStation(request);
     prune();
     return { items: [...readSessions.values()].filter((session) => session.stationId === station.stationId)
@@ -204,7 +206,7 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post("/utility-sessions/:sessionId/cancel", async (request) => {
-    await requireOperator(request);
+    await requireOperator(request, toolRoles);
     const station = await requireStation(request);
     const { sessionId } = request.params as { sessionId: string };
     const session = readSessions.get(sessionId);
@@ -531,7 +533,7 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.post("/read-sessions", async (request, reply) => {
-    await requireOperator(request);
+    await requireOperator(request, toolRoles);
     const station = await requireStation(request);
     assertStationIdle(station.stationId);
     const session: ReadSession = {
@@ -546,7 +548,7 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get("/read-sessions/:sessionId", async (request) => {
-    await requireOperator(request);
+    await requireOperator(request, toolRoles);
     const station = await requireStation(request);
     prune();
     const { sessionId } = request.params as { sessionId: string };
@@ -588,6 +590,21 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
       (session) => session.stationId === device.stationId && session.state === "PENDING",
     );
     if (!task) return { task: null };
+    if (task.protection?.operation === "CHECK" && (request.query as { checkProtection?: string }).checkProtection !== "1") {
+      task.state = "FAILED";
+      task.result = { uid: "", techList: [], ndefFormatted: false, records: [], deviceMetadata: {}, errorCode: "UPDATE_ANDROID_APP_FOR_CHECK" };
+      return { task: null };
+    }
+    if (task.protection && (task.protection.scope !== "TAG" || (request.query as { tagProtection?: string }).tagProtection !== "1")) {
+      task.state = "FAILED";
+      task.result = { uid: "", techList: [], ndefFormatted: false, records: [], deviceMetadata: {}, errorCode: "UPDATE_ANDROID_APP_FOR_TAG_PROTECTION" };
+      return { task: null };
+    }
+    if (task.utility?.operation === "FORMAT" && (request.query as { format?: string }).format !== "1") {
+      task.state = "FAILED";
+      task.result = { uid: "", techList: [], ndefFormatted: false, records: [], deviceMetadata: {}, errorCode: "UPDATE_ANDROID_APP_FOR_FORMAT" };
+      return { task: null };
+    }
     if (task.utility?.operation === "WRITE" && task.utility.recordType === "VCARD" && (request.query as { vcard?: string }).vcard !== "1") {
       task.state = "FAILED";
       task.result = { uid: "", techList: [], ndefFormatted: false, records: [], deviceMetadata: {}, errorCode: "UPDATE_ANDROID_APP_FOR_VCARD" };
@@ -595,8 +612,11 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
     }
     task.state = "READING";
     task.deviceId = device.id;
+    if (task.protection?.operation === "CHECK") {
+      return { sessionId: task.id, expiresAt: task.expiresAt, utility: { operation: "CLASSIC_CHECK", scope: "TAG" } };
+    }
     return { sessionId: task.id, expiresAt: task.expiresAt, utility: task.protection
-      ? { operation: task.protection.operation === "PROTECT" ? "CLASSIC_PROTECT" : "CLASSIC_UNPROTECT", expectedUrl: task.protection.expectedUrl, keyHex: decryptNfcKey(task.protection.encryptedKey) }
+      ? { operation: task.protection.operation === "PROTECT" ? "CLASSIC_PROTECT" : "CLASSIC_UNPROTECT", scope: task.protection.scope, keyHex: decryptNfcKey(task.protection.encryptedKey) }
       : task.utility ?? { operation: "READ" } };
   });
 
@@ -638,17 +658,33 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
     let result = parseBody(NfcReadResultSchema, request.body);
     if (!result.errorCode && session.protection) {
       const proof = result.deviceMetadata;
-      if (!result.uid || result.records.length !== 1 || result.records[0]?.uri !== session.protection.expectedUrl ||
+      if (session.protection.operation === "CHECK") {
+        const count = proof.protectedSectors;
+        const { readOnlySectors, keyRequiredSectors } = proof;
+        // Older companions only report the total.
+        const validBreakdown = (readOnlySectors === undefined && keyRequiredSectors === undefined) ||
+          (typeof readOnlySectors === "number" && Number.isInteger(readOnlySectors) && readOnlySectors >= 0 &&
+           typeof keyRequiredSectors === "number" && Number.isInteger(keyRequiredSectors) && keyRequiredSectors >= 0 &&
+           readOnlySectors + keyRequiredSectors === count);
+        if (!validBreakdown || !result.uid.trim() || proof.protectionOperation !== "CHECK" || proof.sectorsVerified !== 16 ||
+            typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 16) {
+          result = { ...result, errorCode: "CHECK_FAILED" };
+        }
+      } else if (!result.uid.trim() || proof.contentUnchanged !== true || proof.contentVerification !== "RAW_SECTOR_BYTES" ||
           proof.protectionVerified !== true || proof.protectionMethod !== "MIFARE_CLASSIC_KEY_B_V1" ||
           proof.protectionOperation !== session.protection.operation || proof.sectorsVerified !== 16) {
         result = { ...result, errorCode: "PROTECTION_NOT_VERIFIED" };
       }
     }
-    if (!result.errorCode && session.utility?.operation === "ERASE") {
+    if (!result.errorCode && (session.utility?.operation === "ERASE" || session.utility?.operation === "FORMAT")) {
       const record = result.records[0];
       const empty = result.ndefFormatted && (result.records.length === 0 || (result.records.length === 1 && record?.tnf === 0 &&
         record.type === "" && record.payloadHex === "" && record.idHex === "" && !record.uri && !record.payloadText));
-      if (!empty) result = { ...result, errorCode: "ERASE_READBACK_MISMATCH" };
+      if (session.utility.operation === "FORMAT") {
+        if (!empty || !result.uid.trim() || result.deviceMetadata.operation !== "FORMAT" || result.deviceMetadata.formattedUid !== result.uid) {
+          result = { ...result, errorCode: "FORMAT_READBACK_MISMATCH" };
+        }
+      } else if (!empty) result = { ...result, errorCode: "ERASE_READBACK_MISMATCH" };
     }
     if (!result.errorCode && session.utility?.operation === "WRITE") {
       const record = result.records[0];
@@ -662,12 +698,11 @@ export const localNfcRoutes: FastifyPluginAsync = async (app) => {
       if (JSON.stringify(session.result) === JSON.stringify(result)) return { accepted: true, state: session.state };
       throw Object.assign(new Error("NFC result is already finalized"), { statusCode: 409 });
     }
-    if (!result.errorCode && session.protection) {
-      await db.insert(cardEvents).values({ id: session.id, cardId: session.protection.cardId,
-        eventType: session.protection.operation === "PROTECT" ? "NFC_WRITE_PROTECTED" : "NFC_WRITE_UNPROTECTED",
-        newState: session.protection.operation === "PROTECT" ? "PROTECTED" : "UNPROTECTED",
+    if (!result.errorCode && session.protection && session.protection.operation !== "CHECK") {
+      await db.insert(auditLogs).values({ id: session.id, targetType: "nfc-tag", targetId: result.uid,
+        action: session.protection.operation === "PROTECT" ? "NFC_TAG_PROTECTED" : "NFC_TAG_UNPROTECTED",
         actorId: session.protection.operatorId, stationId: session.stationId,
-        metadata: { uid: result.uid, method: "MIFARE_CLASSIC_KEY_B_V1" } }).onConflictDoNothing();
+        metadata: { method: "MIFARE_CLASSIC_KEY_B_V1", sectorsVerified: 16 } }).onConflictDoNothing();
     }
     session.result = result;
     session.state = result.errorCode ? "FAILED" : "COMPLETED";

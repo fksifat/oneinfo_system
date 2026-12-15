@@ -2,25 +2,48 @@ import { useEffect, useState, type FormEvent } from "react";
 import { NfcProtectionSchema, SaveNfcProtectionPasswordSchema } from "@oneinfo/contracts";
 import { api, type Credentials } from "./api.js";
 
-interface Session { id: string; state: string; result?: { errorCode?: string }; protection?: { cardId: string; operation: string } }
+interface Session { id: string; state: string; result?: { uid: string; writable?: boolean; errorCode?: string; deviceMetadata?: { directory?: string; protectedSectors?: number; readOnlySectors?: number; keyRequiredSectors?: number; sectorNumber?: number; accessBits?: string; gpb?: number; failureStage?: string; failureReason?: string } }; protection?: { scope: string; operation: string } }
 interface SavedPassword { saved: boolean; kind: "CUSTOM" | "KEY" | null; updatedAt: string | null }
 interface Props {
-  card: { id: string; publicSlug: string; nfcStatus: string; writeProtection?: string | null };
   credentials: Credentials;
   onMessage: (message: string) => void;
-  onChanged: () => Promise<void>;
 }
+export function protectionStatus(result: Session["result"]) {
+  const count = result?.deviceMetadata?.protectedSectors;
+  const readOnly = result?.deviceMetadata?.readOnlySectors;
+  const keyed = result?.deviceMetadata?.keyRequiredSectors;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 16) return "Protection unknown";
+  const label = count === 0 ? "Unprotected" : count === 16 ? "All sectors restricted" : "Partially restricted";
+  const detail = typeof readOnly === "number" && typeof keyed === "number" ? ` · ${readOnly} read-only · ${keyed} require a write key` : "";
+  const android = result?.writable === undefined ? "" : ` · Android reports ${result.writable ? "writable" : "read-only"}`;
+  const directory = result?.deviceMetadata?.directory;
+  const layout = directory === "EMPTY" || directory === "ERASED" ? " · Empty directory" :
+    directory === "OTHER" ? " · Nonstandard directory" : directory === "NDEF_AND_FREE" ? " · Partly allocated directory" : "";
+  return `${label} · ${count}/16 sectors restricted${detail}${android}${layout}`;
+}
+
+function resultStatus(session: Session) {
+  if (session.protection?.operation === "CHECK") return protectionStatus(session.result);
+  return session.protection?.operation === "PROTECT" ? "Protected · All 16 sectors verified" : "Protection removed · All 16 sectors verified";
+}
+
 const protectionErrors: Record<string, string> = {
+  UPDATE_ANDROID_APP_FOR_CHECK: "Install production app 0.4.8 or newer to check protection.",
+  UPDATE_ANDROID_APP_FOR_TAG_PROTECTION: "Update the production phone app to 0.4.7 or newer and start a new request.",
   PROTECTION_FAILED_CHECK_TAG_AND_RETRY_SAME_PASSWORD: "The phone could not communicate with the tag or its existing key differs. Keep it still and retry with the SAME password. Already-protected cards need their original password.",
   PROTECTION_INTERRUPTED_RETRY_SAME_PASSWORD: "Protection was interrupted and some sectors may already be changed. Keep the tag still and retry with the SAME password; do not generate a different one.",
-  WRONG_PASSWORD_OR_ISSUER_KEY: "The password does not match this tag's existing key, or the card uses a custom issuer key. Use its original password/key.",
+  WRONG_PASSWORD_OR_ISSUER_KEY: "The phone could not authenticate this sector. No sectors were changed in this attempt. If you know the original password or issuer key, enter it for this tag only. Keep the workstation password unchanged.",
   ONLY_NDEF_CLASSIC_1K_SUPPORTED: "This tag is not a supported MIFARE Classic 1K card.",
-  ONLY_DEDICATED_NDEF_CARDS_SUPPORTED: "This card has a nonstandard or shared sector layout. Protection was stopped before changing it.",
+  ONLY_DEDICATED_NDEF_CARDS_SUPPORTED: "The directory does not list all sectors as NDEF. No sector changed. Use Check protection to inspect the layout. Do not format a card with a contact you need to keep.",
   PROTECTION_NOT_VERIFIED: "The phone did not verify protection. Use the updated Oneinfo app and retry with the same password.",
-  WRONG_CARD_LINK: "This tag's link does not match the selected card. Tap the correct card.",
+  NDEF_CONTENT_NOT_VERIFIED: "The directory is blank and the phone could not match the NFC message to the data sectors. No sector was changed. Keep your vCard and do not format.",
+  UNSUPPORTED_NDEF_SECTOR_KEY: "The phone could not read a sector using the standard NDEF or factory configuration. No sector changed. Check the tag with companion 0.5.6 or newer.",
+  UNSUPPORTED_NDEF_LAYOUT: "Unsupported sector configuration. No sector changed.",
+  UNSUPPORTED_MAD_LAYOUT: "The NFC application directory is incompatible. No sector changed.",
+  UNSUPPORTED_SECTOR_ACCESS_BITS: "This card uses a sector access layout that has not been approved for protection. No sector was changed. Read the diagnostic below before retrying.",
 };
 
-export function NfcProtection({ card, credentials, onMessage, onChanged }: Props) {
+export function NfcProtection({ credentials, onMessage }: Props) {
   const [password, setPassword] = useState("");
   const [format, setFormat] = useState<"CUSTOM" | "KEY">("CUSTOM");
   const [acknowledged, setAcknowledged] = useState(false);
@@ -31,12 +54,18 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState("");
   const pending = Boolean(session && ["PENDING", "READING"].includes(session.state));
-  useEffect(() => { setError(""); }, [card.id]);
   useEffect(() => {
     let disposed = false;
     setLoading(true);
-    void api<SavedPassword>("/api/v1/local-nfc/protection-password", {}, credentials)
-      .then(result => { if (!disposed) { setSavedPassword(result); setUseSaved(result.saved); } })
+    void Promise.all([
+      api<SavedPassword>("/api/v1/local-nfc/protection-password", {}, credentials),
+      api<{ items: Session[] }>("/api/v1/local-nfc/utility-sessions", {}, credentials),
+    ]).then(([result, history]) => {
+      if (disposed) return;
+      setSavedPassword(result);
+      setUseSaved(result.saved);
+      setSession(history.items.find(item => item.protection?.scope === "TAG") ?? null);
+    })
       .catch(error => { if (!disposed) setError(error instanceof Error ? error.message : "Could not load shared password settings"); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; };
@@ -52,12 +81,28 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
         const result = await api<Session>(`/api/v1/local-nfc/read-sessions/${session.id}`, {}, credentials);
         if (disposed) return;
         setSession(result);
+        setError("");
         if (result.state === "COMPLETED") {
-          onMessage(`NFC password protection ${result.protection?.operation === "PROTECT" ? "enabled" : "removed"}. Public read verified by the phone.`);
-          await onChanged();
+          onMessage(`Tag ${result.result?.uid} · ${resultStatus(result)}`);
         } else if (result.state === "FAILED") {
           const code = result.result?.errorCode;
-          setError(code ? protectionErrors[code] ?? code : "Operation expired. Read the tag and retry with the same password if protection was interrupted.");
+          if (result.protection?.operation === "CHECK") {
+            const sector = result.result?.deviceMetadata?.sectorNumber;
+            const where = sector === undefined ? "" : ` at sector ${sector}`;
+            const android = result.result?.writable === undefined ? "" : ` Android reports ${result.result.writable ? "writable" : "read-only"}.`;
+            if (code === "UNSUPPORTED_NDEF_SECTOR_KEY" || code === "UNSUPPORTED_SECTOR_ACCESS_BITS") {
+              setError(`Tag ${result.result?.uid} · Protection unknown. The phone could not verify write access${where}.${android} No data changed. For reset tags use companion 0.4.9 or newer.`);
+              return;
+            }
+            setError(code === "UPDATE_ANDROID_APP_FOR_CHECK" ? protectionErrors[code]! :
+              `Protection unknown.${android} No changes made. Hold a supported tag still and retry. (${code ?? "Request expired"})`);
+            return;
+          }
+          const detail = result.result?.deviceMetadata;
+          const layout = code === "UNSUPPORTED_NDEF_SECTOR_KEY" && detail?.sectorNumber !== undefined ? ` Sector ${detail.sectorNumber}.`
+            : ["UNSUPPORTED_SECTOR_ACCESS_BITS", "UNSUPPORTED_NDEF_LAYOUT", "WRONG_PASSWORD_OR_ISSUER_KEY"].includes(code ?? "") && detail?.sectorNumber !== undefined
+            ? ` Sector ${detail.sectorNumber}: access ${detail.accessBits}, GPB ${detail.gpb?.toString(16).toUpperCase().padStart(2, "0")}.` : "";
+          setError((code ? protectionErrors[code] ?? code : "Operation expired. Read the tag and retry with the same password if protection was interrupted.") + layout + (detail?.failureStage ? ` Stage ${detail.failureStage}${detail.sectorNumber !== undefined ? `, sector ${detail.sectorNumber}` : ""}: ${detail.failureReason}.` : ""));
         }
       } catch (error) { if (!disposed) setError(error instanceof Error ? error.message : "Could not check protection status"); }
       finally { loading = false; }
@@ -65,7 +110,7 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
     void sync();
     const timer = window.setInterval(() => void sync(), 2000);
     return () => { disposed = true; window.clearInterval(timer); };
-  }, [session?.id, pending, credentials, onMessage, onChanged]);
+  }, [session?.id, pending, credentials, onMessage]);
 
   const enteredPassword = () => format === "KEY" ? { keyHex: password } : { password };
   const saveForAll = async () => {
@@ -80,15 +125,15 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
     } catch (error) { setError(error instanceof Error ? error.message : "Could not save the shared password"); }
     finally { setSubmitting(false); }
   };
-  const start = async (operation: "PROTECT" | "UNPROTECT") => {
+  const start = async (operation: "CHECK" | "PROTECT" | "UNPROTECT") => {
     setError("");
-    const input = NfcProtectionSchema.safeParse({ cardId: card.id, operation, ...(useSaved ? { useSavedPassword: true } : enteredPassword()), confirmed: useSaved || acknowledged });
+    const input = NfcProtectionSchema.safeParse(operation === "CHECK" ? { scope: "TAG", operation } : { scope: "TAG", operation, ...(useSaved ? { useSavedPassword: true } : enteredPassword()), confirmed: useSaved || acknowledged });
     if (!input.success) { setError("Enter a custom password (8–128 characters) or the existing 12-character NFC key, and confirm it is backed up."); return; }
     setSubmitting(true);
     try {
       const result = await api<Session>("/api/v1/local-nfc/protection-sessions", { method: "POST", body: JSON.stringify(input.data) }, credentials);
       setSession(result);
-      onMessage(`Protection request for ${card.publicSlug} queued. Keep the card still against the phone until completion.`);
+      onMessage(operation === "CHECK" ? "Tap the tag to check protection. No changes will be made." : `Request queued. Tap only the tag you want to ${operation === "PROTECT" ? "protect" : "unlock"}.`);
     } catch (error) { setError(error instanceof Error ? error.message : "Could not start protection"); }
     finally { setSubmitting(false); }
   };
@@ -102,8 +147,12 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
 
   return <section className="nfc-protection" aria-label="NFC rewrite protection">
     <p className="section-label">NFC REWRITE PROTECTION</p>
-    <h3>Password protection: {card.writeProtection === "PROTECTED" ? "Enabled · last verified by phone" : card.writeProtection === "UNPROTECTED" ? "Removed · last verified by phone" : "Not verified"}</h3>
-    <p>Set your own password once and reuse it for every card on this workstation. Supported: standard NDEF MIFARE Classic 1K cards. Normal reading stays available.</p>
+    <h3>Check, protect or unlock the next tag you tap</h3>
+    <p>Works on all 16 sectors of a dedicated NDEF MIFARE Classic 1K tag. The selected card and batch are ignored. Links, vCards and other data stay readable.</p>
+    {session?.state === "COMPLETED" && <p role="status"><strong>Last tap · {session.result?.uid}</strong> · {resultStatus(session)}</p>}
+    {session?.state === "COMPLETED" && session.protection?.operation === "CHECK" &&
+      (session.result?.deviceMetadata?.protectedSectors ?? 0) > 0 &&
+      <small>The check found restricted writes. It does not verify the password. To restore writing, choose Remove protection with the original credential, then check again for 0/16.</small>}
     {loading ? <p role="status">Loading saved password settings…</p> : null}
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void start("PROTECT"); }}>
       <fieldset disabled={submitting || pending || loading}>
@@ -116,11 +165,15 @@ export function NfcProtection({ card, credentials, onMessage, onChanged }: Props
           <label className="checkbox-label"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />I have backed up this password and will retry with the SAME password if a tap is interrupted.</label>
           <button type="button" className="secondary" disabled={!acknowledged} onClick={() => void saveForAll()}>Save password for all cards</button>
         </>}
-        <div className="actions"><button type="submit" disabled={card.nfcStatus !== "WRITTEN" || (!useSaved && !acknowledged)}>Protect NFC tag</button><button type="button" className="secondary" disabled={card.nfcStatus !== "WRITTEN" || (!useSaved && !acknowledged)} onClick={() => void start("UNPROTECT")}>Remove protection</button></div>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => void start("CHECK")}>Check protection</button>
+          <button type="submit" disabled={!useSaved && !acknowledged}>Protect NFC tag</button>
+          <button type="button" className="secondary" disabled={!useSaved && !acknowledged} onClick={() => void start("UNPROTECT")}>Remove protection</button>
+        </div>
+        <small>Check protection is read-only. No password is required.</small>
       </fieldset>
     </form>
-    {card.nfcStatus !== "WRITTEN" ? <p>Complete Load to NFC and its readback before protecting this card. You can save the shared password now.</p> : null}
-    {pending ? <p role="status">{session?.state === "PENDING" ? "Waiting for the phone. Updated Oneinfo APK required." : "Phone has the request. Keep the card still until completion."}{session?.state === "PENDING" ? <button className="text-button" onClick={() => void cancel()}>Cancel waiting request</button> : null}</p> : null}
+    {pending ? <p role="status">{session?.state === "PENDING" ? "Waiting for the production phone. " : "Tap only the intended tag and hold it still until completion."}{session?.state === "PENDING" ? <button className="text-button" onClick={() => void cancel()}>Cancel waiting request</button> : null}</p> : null}
     {error ? <p className="tool-error" role="alert">{error}</p> : null}
     <small>Changing the saved password does not change existing tags: remove their protection with the original password first. Saved keys stay encrypted on this PC, outside the cloud database; keep your password and workstation backup. MIFARE Classic protection does not prevent cloning or key-recovery attacks.</small>
   </section>;

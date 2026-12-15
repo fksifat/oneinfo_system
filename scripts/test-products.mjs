@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { buildApp } from '../apps/api/dist/app.js';
 import { issueOperatorToken } from '../apps/api/dist/auth.js';
-import { closeDatabase } from '../apps/api/dist/db/client.js';
+import { operators } from "../apps/api/dist/db/schema.js";
+import { db, closeDatabase } from '../apps/api/dist/db/client.js';
 assert.ok(new URL(process.env.DATABASE_URL).pathname.endsWith('_test'), 'Use a dedicated database ending in _test');
 const app=buildApp();
-const admin=await issueOperatorToken({operatorId:randomUUID(),email:'catalog-test@example.com',role:'SUPER_ADMIN'});
-const auditor=await issueOperatorToken({operatorId:randomUUID(),email:'audit-test@example.com',role:'AUDITOR'});
+async function createOperator(role) {
+  const email = `catalog-${randomUUID()}@example.com`;
+  const [operator] = await db.insert(operators).values({ email, displayName: "Catalog test", role }).returning();
+  return issueOperatorToken({ operatorId: operator.id, email, role });
+}
+const admin = await createOperator("SUPER_ADMIN");
+const auditor = await createOperator("AUDITOR");
 async function request(method,url,payload,token=admin){const r=await app.inject({method,url,...(payload?{payload}:{}),headers:token?{authorization:`Bearer ${token}`}:{}});return {status:r.statusCode,body:r.json()};}
 const base='/api/v1/products';
 try {

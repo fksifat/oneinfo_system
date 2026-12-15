@@ -66,12 +66,15 @@ const protectionCredentials = {
   keyHex: NfcProtectionKeySchema.optional(),
   password: z.string().min(8).max(128).refine(value => value.trim().length > 0, "Enter a password").optional(),
 };
-export const NfcProtectionSchema = z.object({
-  cardId: z.uuid(), operation: z.enum(["PROTECT", "UNPROTECT"]), ...protectionCredentials,
-  useSavedPassword: z.literal(true).optional(),
-  confirmed: z.literal(true),
-}).refine(value => [value.keyHex, value.password, value.useSavedPassword].filter(value => value !== undefined).length === 1,
-  "Use one password source: saved password, custom password, or existing NFC key");
+export const NfcProtectionSchema = z.union([
+  z.object({ scope: z.literal("TAG"), operation: z.literal("CHECK") }).strict(),
+  z.object({
+    scope: z.literal("TAG"), operation: z.enum(["PROTECT", "UNPROTECT"]), ...protectionCredentials,
+    useSavedPassword: z.literal(true).optional(),
+    confirmed: z.literal(true),
+  }).refine(value => [value.keyHex, value.password, value.useSavedPassword].filter(value => value !== undefined).length === 1,
+    "Use one password source: saved password, custom password, or existing NFC key"),
+]);
 export const SaveNfcProtectionPasswordSchema = z.object({ ...protectionCredentials, confirmed: z.literal(true) })
   .refine(value => Number(value.keyHex !== undefined) + Number(value.password !== undefined) === 1, "Enter a custom password or existing NFC key");
 export const NfcVcardSchema = z.string().max(2_048)
@@ -87,6 +90,7 @@ export const NfcVcardSchema = z.string().max(2_048)
 
 export const NfcUtilitySchema = z.union([
   z.object({ operation: z.literal("READ") }),
+  z.object({ operation: z.literal("FORMAT"), overwriteConfirmed: z.literal(true) }),
   z.object({ operation: z.literal("ERASE"), overwriteConfirmed: z.literal(true) }),
   z.object({ operation: z.literal("WRITE"), recordType: z.literal("URL"), value: HttpUrlSchema, overwriteConfirmed: z.literal(true) }),
   z.object({ operation: z.literal("WRITE"), recordType: z.literal("VCARD"), value: NfcVcardSchema, overwriteConfirmed: z.literal(true) }),

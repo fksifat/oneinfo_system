@@ -80,6 +80,54 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
   }
   const confirm = (id: string) => request(`/api/v1/production/batches/${id}/confirm-print`, { confirmed: true });
 
+  it.each(["AUDITOR", "INVENTORY_MANAGER"] as const)("keeps NFC contact data and controls private from %s", async role => {
+    const [actor] = await client.db.insert(schema.operators).values({ email: randomUUID() + "@example.com", displayName: "Station test", role }).returning();
+    const { issueOperatorToken } = await import("../src/auth.js");
+    const token = await issueOperatorToken({ operatorId: actor!.id, email: actor!.email, role });
+    const base = "/api/v1/local-nfc";
+    const session = await request(base + "/read-sessions", {});
+    const cancel = base + "/utility-sessions/" + session.id + "/cancel";
+    try {
+      for (const [method, url] of [["GET", base + "/utility-sessions"], ["GET", base + "/read-sessions/" + session.id],
+        ["POST", base + "/read-sessions"], ["POST", cancel]] as const) {
+        const response = await app.inject({ method, url, headers: { ...headers, authorization: "Bearer " + token } });
+        expect(response.statusCode).toBe(403);
+      }
+      expect((await request(base + "/read-sessions/" + session.id)).state).toBe("PENDING");
+    } finally {
+      await request(cancel, {});
+      await client.db.delete(schema.operators).where(eq(schema.operators.id, actor!.id));
+    }
+  });
+
+  it("requires format confirmation, a compatible device and empty NDEF on the same tag", async () => {
+    const pairing = await request("/api/v1/local-nfc/pairings", {});
+    const phone = await request("/api/v1/local-nfc/devices/pair", { pairingCode: pairing.pairingCode, deviceName: "Format phone" });
+    const device = { "x-oneinfo-device-token": phone.deviceToken };
+    const url = "/api/v1/local-nfc/utility-sessions";
+    const payload = { operation: "FORMAT", overwriteConfirmed: true };
+    expect((await app.inject({ method: "POST", headers, url, payload: { operation: "FORMAT" } })).statusCode).toBe(400);
+    for (const mode of ["old", "wrong-tag", "not-formatted", "nonempty", "valid", "phone"]) {
+      const session = mode === "phone"
+        ? (await app.inject({ method: "POST", headers: device, url: "/api/v1/local-nfc/device/utility-sessions", payload })).json()
+        : await request(url, payload);
+      if (mode !== "phone") {
+        const task = (await app.inject({ headers: device, url: "/api/v1/local-nfc/device/read-tasks/next" + (mode === "old" ? "" : "?format=1") })).json();
+        if (mode === "old") {
+          expect(task.task).toBeNull();
+          expect((await request(`/api/v1/local-nfc/read-sessions/${session.id}`)).result.errorCode).toBe("UPDATE_ANDROID_APP_FOR_FORMAT");
+          continue;
+        }
+        expect(task.utility).toEqual(payload);
+      }
+      const result = await app.inject({ method: "POST", headers: device, url: `/api/v1/local-nfc/device/read-tasks/${session.id}/result`,
+        payload: { uid: "AABBCCDD", techList: ["Ndef"], ndefFormatted: mode !== "not-formatted",
+          deviceMetadata: { operation: "FORMAT", formattedUid: mode === "wrong-tag" ? "11223344" : "AABBCCDD" },
+          records: mode === "nonempty" ? [{ tnf: 1, type: "T", idHex: "", payloadHex: "41" }] : [] } });
+      expect(result.json().state).toBe(["valid", "phone"].includes(mode) ? "COMPLETED" : "FAILED");
+    }
+  });
+
   it("loads offline vCards only on compatible phones and verifies the MIME payload", async () => {
     const pairing = await request("/api/v1/local-nfc/pairings", {});
     const paired = await request("/api/v1/local-nfc/devices/pair", { pairingCode: pairing.pairingCode, deviceName: "vCard phone" });
@@ -122,30 +170,28 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     const pairing = await call("/api/v1/local-nfc/pairings", {});
     const device = await call("/api/v1/local-nfc/devices/pair", { pairingCode: pairing.pairingCode, deviceName: "Shared password phone" });
     const phoneHeaders = { "x-oneinfo-device-token": device.deviceToken };
-    const next = async () => (await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next", headers: phoneHeaders })).json();
+    const next = async () => (await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next?tagProtection=1", headers: phoneHeaders })).json();
     const cancel = async (id: string) => app.inject({ method: "POST", url: `/api/v1/local-nfc/device/read-tasks/${id}/cancel`, headers: phoneHeaders, payload: {} });
-    const first = await readyForClaim(), second = await readyForClaim();
-    const start = (cardId: string) => call("/api/v1/local-nfc/protection-sessions", { cardId, operation: "PROTECT", useSavedPassword: true, confirmed: true });
-    const a = await start(first.id);
+    const start = () => call("/api/v1/local-nfc/protection-sessions", { scope: "TAG", operation: "PROTECT", useSavedPassword: true, confirmed: true });
+    const a = await start();
     expect((await app.inject({ method: "PUT", url: path, headers: ownHeaders, payload: { password: "Different shared password", confirmed: true } })).statusCode).toBe(409);
     const firstTask = await next(); expect(firstTask.sessionId).toBe(a.id);
     await cancel(a.id);
-    const b = await start(second.id); const secondTask = await next();
+    const b = await start(); const secondTask = await next();
     expect(secondTask.utility.keyHex).toBe(firstTask.utility.keyHex);
-    expect(secondTask.utility.expectedUrl).toBe(second.canonicalUrl);
+    expect(secondTask.utility).not.toHaveProperty("expectedUrl");
     expect(secondTask.utility.keyHex).toMatch(/^[A-F0-9]{12}$/);
     await cancel(b.id);
     await call(path, { password: "Different shared password", confirmed: true }, "PUT");
-    const oldCard = await call("/api/v1/local-nfc/protection-sessions", { cardId: first.id, operation: "UNPROTECT", password, confirmed: true });
+    const oldCard = await call("/api/v1/local-nfc/protection-sessions", { scope: "TAG", operation: "UNPROTECT", password, confirmed: true });
     expect((await next()).utility.keyHex).toBe(firstTask.utility.keyHex);
     await cancel(oldCard.id);
-    const c = await start(second.id); expect((await next()).utility.keyHex).not.toBe(firstTask.utility.keyHex); await cancel(c.id);
+    const c = await start(); expect((await next()).utility.keyHex).not.toBe(firstTask.utility.keyHex); await cancel(c.id);
     expect(await client.db.select().from(schema.cardEvents).where(eq(schema.cardEvents.eventType, "NFC_WRITE_PROTECTED"))).toHaveLength(0);
   });
 
-  it("keeps protection keys private and records protection only after the assigned phone verifies the matching card", async () => {
-    const card = await readyForClaim();
-    const input = { cardId: card.id, operation: "PROTECT", keyHex: "49C26785A1FE", confirmed: true };
+  it("keeps protection keys private and records protection only after the assigned phone verifies every sector on the tapped tag", async () => {
+    const input = { scope: "TAG", operation: "PROTECT", keyHex: "49C26785A1FE", confirmed: true };
     const url = "/api/v1/local-nfc/protection-sessions";
     expect((await app.inject({ method: "POST", url, payload: input })).statusCode).toBe(401);
     expect((await app.inject({ method: "POST", url, headers, payload: { ...input, confirmed: false } })).statusCode).toBe(400);
@@ -153,31 +199,57 @@ describe.skipIf(process.env.ONEINFO_PRINT_STOCK_TEST !== "1")("confirmed print s
     const paired = await request("/api/v1/local-nfc/devices/pair", { pairingCode: pairing.pairingCode, deviceName: "Protection phone" });
     const deviceHeaders = { "x-oneinfo-device-token": paired.deviceToken };
     const result = { uid: "7470CE64", techList: ["android.nfc.tech.MifareClassic", "android.nfc.tech.Ndef"], ndefFormatted: true,
-      records: [{ tnf: 1, type: "U", idHex: "", payloadHex: "00", uri: card.canonicalUrl }],
-      deviceMetadata: { protectionVerified: true, protectionMethod: "MIFARE_CLASSIC_KEY_B_V1", protectionOperation: "PROTECT", sectorsVerified: 16 } };
+      records: [{ tnf: 1, type: "U", idHex: "", payloadHex: "00", uri: "https://example.org" }],
+      deviceMetadata: { contentVerification: "RAW_SECTOR_BYTES", contentUnchanged: true, protectionVerified: true, protectionMethod: "MIFARE_CLASSIC_KEY_B_V1", protectionOperation: "PROTECT", sectorsVerified: 16 } };
     const submit = (id: string, body: object) => app.inject({ method: "POST", url: `/api/v1/local-nfc/device/read-tasks/${id}/result`, headers: deviceHeaders, payload: body });
-    const next = () => app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next", headers: deviceHeaders });
+    const next = () => app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next?tagProtection=1", headers: deviceHeaders });
+    const check = { scope: "TAG", operation: "CHECK" };
+    const oldPhone = await request(url, check);
+    expect((await next()).json()).toEqual({ task: null });
+    expect((await request(`/api/v1/local-nfc/read-sessions/${oldPhone.id}`)).result.errorCode).toBe("UPDATE_ANDROID_APP_FOR_CHECK");
+    for (const [count, breakdown, valid] of [
+      [0, {}, true], [7, { readOnlySectors: 2, keyRequiredSectors: 5 }, true], [16, {}, true],
+      [-1, {}, false], [17, {}, false], [0.5, {}, false], [0, { readOnlySectors: 1, keyRequiredSectors: 0 }, false],
+      [7, { readOnlySectors: -1, keyRequiredSectors: 8 }, false], [7, { keyRequiredSectors: 7 }, false],
+    ] as const) {
+      const session = await request(url, check);
+      const task = await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next?tagProtection=1&checkProtection=1", headers: deviceHeaders });
+      expect(task.json().utility).toEqual({ scope: "TAG", operation: "CLASSIC_CHECK" });
+      const body = { ...result, records: [], deviceMetadata: { protectionOperation: "CHECK", sectorsVerified: 16, protectedSectors: count, ...breakdown } };
+      expect((await submit(session.id, body)).json().state).toBe(valid ? "COMPLETED" : "FAILED");
+      expect(await client.db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, session.id))).toHaveLength(0);
+    }
+    const legacy = await request(url, input);
+    expect((await app.inject({ url: "/api/v1/local-nfc/device/read-tasks/next", headers: deviceHeaders })).json()).toEqual({ task: null });
+    expect((await request(`/api/v1/local-nfc/read-sessions/${legacy.id}`)).result.errorCode).toBe("UPDATE_ANDROID_APP_FOR_TAG_PROTECTION");
     const started = await request(url, input);
     for (const publicResult of [started, await request(`/api/v1/local-nfc/read-sessions/${started.id}`), await request("/api/v1/local-nfc/utility-sessions")]) {
       expect(JSON.stringify(publicResult)).not.toContain(input.keyHex);
       expect(JSON.stringify(publicResult)).not.toContain("encryptedKey");
     }
-    expect((await next()).json()).toMatchObject({ sessionId: started.id, utility: { operation: "CLASSIC_PROTECT", keyHex: input.keyHex, expectedUrl: card.canonicalUrl } });
+    expect((await next()).json()).toMatchObject({ sessionId: started.id, utility: { operation: "CLASSIC_PROTECT", keyHex: input.keyHex, scope: "TAG" } });
     expect((await app.inject({ method: "POST", url: `/api/v1/local-nfc/utility-sessions/${started.id}/cancel`, headers, payload: {} })).statusCode).toBe(409);
     expect((await submit(started.id, { ...result, deviceMetadata: {} })).json().state).toBe("FAILED");
-    const mismatch = await request(url, input); await next();
-    expect((await submit(mismatch.id, { ...result, records: [{ ...result.records[0], uri: "https://wrong.example/card" }] })).json().state).toBe("FAILED");
-    expect(await client.db.select().from(schema.cardEvents).where(eq(schema.cardEvents.eventType, "NFC_WRITE_PROTECTED"))).toHaveLength(0);
-    const valid = await request(url, input); await next();
-    expect((await submit(valid.id, result)).json().state).toBe("COMPLETED");
-    expect((await submit(valid.id, result)).json().state).toBe("COMPLETED");
-    expect((await request(`/api/v1/production/batches/${card.batchId}/verification-status`)).items[0].writeProtection).toBe("PROTECTED");
-    const removed = await request(url, { ...input, operation: "UNPROTECT" }); await next();
-    expect((await submit(removed.id, { ...result, deviceMetadata: { ...result.deviceMetadata, protectionOperation: "UNPROTECT" } })).json().state).toBe("COMPLETED");
-    expect((await request(`/api/v1/production/batches/${card.batchId}`)).cards[0].writeProtection).toBe("UNPROTECTED");
-    const events = await client.db.select().from(schema.cardEvents).where(eq(schema.cardEvents.eventType, "NFC_WRITE_PROTECTED"));
-    expect(events).toHaveLength(1);
-    expect(JSON.stringify(events)).not.toContain(input.keyHex);
+    for (const invalid of [{ sectorsVerified: 15 }, { protectionOperation: "UNPROTECT" }, { contentUnchanged: false }, { contentVerification: "" }]) {
+      const attempt = await request(url, input); await next();
+      expect((await submit(attempt.id, { ...result, deviceMetadata: { ...result.deviceMetadata, ...invalid } })).json().state).toBe("FAILED");
+    }
+    expect(await client.db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "NFC_TAG_PROTECTED"))).toHaveLength(0);
+    for (const operation of ["PROTECT", "UNPROTECT"]) {
+      const session = await request(url, { ...input, operation });
+      const task = (await next()).json().utility;
+      expect(task).not.toHaveProperty("expectedUid");
+      expect(task).not.toHaveProperty("expectedUrl");
+      const body = { ...result, uid: operation === "PROTECT" ? "AA112233" : "BB445566",
+        records: operation === "PROTECT" ? [] : result.records,
+        deviceMetadata: { ...result.deviceMetadata, protectionOperation: operation } };
+      expect((await submit(session.id, body)).json().state).toBe("COMPLETED");
+      expect((await submit(session.id, body)).json().state).toBe("COMPLETED");
+      const logs = await client.db.select().from(schema.auditLogs).where(eq(schema.auditLogs.id, session.id));
+      expect(logs).toMatchObject([{ action: `NFC_TAG_${operation}ED`, targetType: "nfc-tag", targetId: body.uid }]);
+      expect(JSON.stringify(logs)).not.toContain(input.keyHex);
+      expect(await client.db.select().from(schema.cardEvents).where(eq(schema.cardEvents.id, session.id))).toHaveLength(0);
+    }
     const pending = await request(url, input);
     await request(`/api/v1/local-nfc/utility-sessions/${pending.id}/cancel`, {});
   });

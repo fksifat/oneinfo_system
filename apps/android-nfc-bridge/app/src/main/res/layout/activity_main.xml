@@ -36,6 +36,7 @@
         <EditText android:id="@+id/tagValue" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="100dp" android:gravity="top" android:inputType="textMultiLine" android:maxLength="2048" android:hint="Link or text to write" android:textSize="15sp" android:padding="12dp" android:background="@drawable/panel" />
         <Button android:id="@+id/writeTag" style="@style/PrimaryButton" android:text="Write to NFC tag…" />
         <Button android:id="@+id/eraseTag" style="@style/SecondaryButton" android:text="Erase NFC tag…" android:textColor="#A13B2C" />
+        <Button android:id="@+id/formatTag" style="@style/SecondaryButton" android:text="Format card (NDEF)…" android:textColor="#A13B2C" />
         <TextView android:id="@+id/tagDetails" style="@style/ResultText" android:text="Tag details will appear here after a read or write." android:textIsSelectable="true" />
         <Button android:id="@+id/copyResult" style="@style/SecondaryButton" android:text="Copy result" />
         <Button android:id="@+id/shareResult" style="@style/SecondaryButton" android:text="Share result JSON" />

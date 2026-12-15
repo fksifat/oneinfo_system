@@ -40,9 +40,132 @@ class ClassicProtectionTest {
         override fun write(block: Int, bytes: ByteArray) {
             check(authenticated == block/4)
             if (block%4 != 3 && blocks[block/4*4+3][6] == 0x0f.toByte()) error("WRITE_DENIED")
-            if (block%4 == 3 || blocks[block/4*4+3][6] == 0x78.toByte()) check(withB) { "WRITE_DENIED" }
+            if (block%4 == 3 && blocks[block][6] == 0xff.toByte()) check(!withB) { "TRANSPORT_NEEDS_A" }
+            else if (block%4 == 3 || blocks[block/4*4+3][6] == 0x78.toByte()) check(withB) { "WRITE_DENIED" }
             if (writes >= failAfter) throw IOException("RF removed")
             blocks[block] = bytes.copyOf(); writes++
+        }
+    }
+
+    @Test fun checksWithoutWritingOrNeedingThePrivateKey() {
+        val card = MemoryCard()
+        card.failAfter = 0
+        assertEquals(0, ClassicProtection.inspectAccess(card).restricted)
+        hex("787788").copyInto(card.blocks[7], 6)
+        assertEquals(0, ClassicProtection.inspectAccess(card).restricted)
+        card.blocks[7][10] = 1
+        assertEquals(ClassicProtection.AccessReport(0, 1), ClassicProtection.inspectAccess(card))
+        card.blocks[7][10] = 0xff.toByte()
+        card.failAfter = 16
+        ClassicProtection.apply(card, password, true)
+        assertEquals(ClassicProtection.AccessReport(15, 1), ClassicProtection.inspectAccess(card))
+        assertEquals(16, card.writes)
+        card.blocks[63][6] = 0
+        assertThrows(ClassicProtection.SectorException::class.java) { ClassicProtection.inspectAccess(card).restricted }
+    }
+
+    @Test fun inspectsResetAndMixedTagsWithoutChangingWriteEligibility() {
+        val card = MemoryCard()
+        card.failAfter = 0
+        for (sector in 0..15) card.blocks[sector * 4 + 3] = hex("FFFFFFFFFFFFFF078069FFFFFFFFFFFF")
+        card.blocks[1].fill(0)
+        assertEquals(0, ClassicProtection.inspectAccess(card).restricted)
+        card.blocks[7] = hex("D3F7D3F7D3F70F078F4349C26785A1FE")
+        assertEquals(1, ClassicProtection.inspectAccess(card).restricted)
+        assertThrows(IllegalStateException::class.java) { ClassicProtection.apply(card, password, true) }
+        card.blocks[11][0] = 1
+        val failure = assertThrows(ClassicProtection.SectorException::class.java) { ClassicProtection.inspectAccess(card).restricted }
+        assertEquals(2, failure.sector)
+        assertEquals(0, card.writes)
+    }
+
+    @Test fun formatPreflightDoesNotWriteOrTreatDirectoryAsContent() {
+        val card = MemoryCard()
+        card.failAfter = 0
+        card.blocks[3][10] = 1
+        ClassicProtection.requireFormatAccess(card)
+        hex("787788").copyInto(card.blocks[7], 6)
+        card.blocks[7][10] = 1
+        assertEquals("FORMAT_WRITE_KEY_REQUIRED", assertThrows(IllegalStateException::class.java) {
+            ClassicProtection.requireFormatAccess(card)
+        }.message)
+        hex("0F078F").copyInto(card.blocks[7], 6)
+        assertEquals("FORMAT_READ_ONLY_SECTORS", assertThrows(IllegalStateException::class.java) {
+            ClassicProtection.requireFormatAccess(card)
+        }.message)
+        assertEquals(0, card.writes)
+    }
+
+    @Test fun removesKeyBOnlyProtectionWithoutFirstDisconnectingOnTheFactoryKey() {
+        val memory = MemoryCard()
+        for (sector in 1..15) {
+            hex("787788").copyInto(memory.blocks[sector*4+3], 6)
+            hex(password).copyInto(memory.blocks[sector*4+3], 10)
+        }
+        val before = memory.blocks.map { it.copyOf() }
+        val card = object : ClassicProtection.Card by memory {
+            override fun authenticate(sector: Int, key: ByteArray, keyB: Boolean): Boolean {
+                if (!memory.authenticate(sector, key, keyB)) throw IOException("Connection lost after rejection")
+                return true
+            }
+        }
+        assertEquals(16, ClassicProtection.apply(card, password, false))
+        assertEquals(0, ClassicProtection.inspectAccess(card).restricted)
+        for (i in before.indices) if (i % 4 != 3) assertArrayEquals(before[i], memory.blocks[i])
+    }
+
+    @Test fun protectsMixedFactoryAndNdefSectorsOnlyWithDedicatedDirectory() {
+        val card = MemoryCard()
+        for (sector in 1..15) {
+            val block = sector * 4 + 3
+            if (sector % 2 == 0) card.blocks[block] = hex("FFFFFFFFFFFFFF078069FFFFFFFFFFFF")
+            else hex("FFFFFFFFFFFF").copyInto(card.blocks[block])
+        }
+        card.blocks[3] = hex("FFFFFFFFFFFFFF078069FFFFFFFFFFFF")
+        "BEGIN:VCARD".toByteArray().copyInto(card.blocks[4])
+        val before = card.blocks.map { it.copyOf() }
+        card.blocks[2][1] = 0
+        assertThrows(IllegalStateException::class.java) { ClassicProtection.apply(card, password, true) }
+        assertEquals(0, card.writes)
+        card.blocks[2] = before[2].copyOf()
+        assertEquals(0, ClassicProtection.inspectAccess(card).restricted)
+        assertEquals(16, ClassicProtection.apply(card, password, true))
+        assertEquals(16, ClassicProtection.inspectAccess(card).restricted)
+        assertEquals(0xc1, card.blocks[3][9].toInt() and 0xff)
+        assertEquals(16, ClassicProtection.apply(card, password, false))
+        for (i in before.indices) if (i % 4 != 3) assertArrayEquals(before[i], card.blocks[i])
+    }
+
+    @Test fun distinguishesBlankAndSharedDirectoriesWithoutWriting() {
+        val card = MemoryCard()
+        card.failAfter = 0
+        assertEquals("NDEF", ClassicProtection.directoryStatus(card))
+        card.blocks[2].fill(0)
+        assertEquals("NDEF_AND_FREE", ClassicProtection.directoryStatus(card))
+        card.blocks[1].fill(0)
+        assertEquals("EMPTY", ClassicProtection.directoryStatus(card))
+        card.blocks[2][1] = 0x12
+        assertEquals("OTHER", ClassicProtection.directoryStatus(card))
+        assertEquals(0, card.writes)
+    }
+
+    @Test fun emptyDirectoryRequiresMatchingExtendedNdefAndPreservesContact() {
+        val card = MemoryCard()
+        card.blocks[1].fill(0)
+        card.blocks[2].fill(0)
+        for (sector in 0..15) card.blocks[sector*4+3] = hex("FFFFFFFFFFFFFF078069FFFFFFFFFFFF")
+        val contact = ByteArray(257) { it.toByte() }
+        val tlv = hex("03FF0101") + contact + hex("FE")
+        tlv.forEachIndexed { i, b -> card.blocks[4 + i/48*4 + i%48/16][i%16] = b }
+        val before = card.blocks.map { it.copyOf() }
+        for (invalid in listOf(null, contact.copyOf(255), ByteArray(257))) {
+            assertThrows(IllegalStateException::class.java) { ClassicProtection.apply(card, password, true, invalid) }
+        }
+        assertEquals(0, card.writes)
+        for (protect in listOf(true, false)) {
+            assertEquals(16, ClassicProtection.apply(card, password, protect, contact))
+            assertEquals(if (protect) 16 else 0, ClassicProtection.inspectAccess(card).restricted)
+            for (i in before.indices) if (i % 4 != 3) assertArrayEquals(before[i], card.blocks[i])
         }
     }
 
@@ -63,6 +186,18 @@ class ClassicProtectionTest {
         for (i in before.indices) assertArrayEquals(before[i], card.blocks[i])
     }
 
+    @Test fun reprotectsAfterReplacingLinkWithArbitraryContactBytes() {
+        val card = MemoryCard()
+        for (value in listOf("https://oneinfo.online/c/test", "BEGIN:VCARD\r\nFN:বাংলা Contact\r\nEND:VCARD", "text", "")) {
+            val data = value.toByteArray().copyOf(48)
+            for (i in 0..2) card.blocks[4+i] = data.copyOfRange(i*16, i*16+16)
+            for (protect in listOf(true, false)) {
+                assertEquals(16, ClassicProtection.apply(card, password, protect))
+                assertArrayEquals(data, card.blocks[4] + card.blocks[5] + card.blocks[6])
+            }
+        }
+    }
+
     @Test fun validatesLateSectorKeysAndLayoutsBeforeWritingAnything() {
         val card = MemoryCard()
         card.blocks[15*4+3][10] = 0x12
@@ -72,14 +207,23 @@ class ClassicProtectionTest {
         try { ClassicProtection.apply(otherApp, password, true); fail() } catch (_: IllegalStateException) {}
         assertEquals(0, otherApp.writes)
         val locked = MemoryCard(); locked.blocks[7][6] = 0x00
-        try { ClassicProtection.apply(locked, password, true); fail() } catch (_: IllegalStateException) {}
+        try { ClassicProtection.apply(locked, password, true); fail() } catch (error: ClassicProtection.SectorException) {
+            assertEquals(1, error.sector)
+            assertEquals("000788", error.accessBits)
+            assertEquals(0x40, error.gpb)
+        }
         assertEquals(0, locked.writes)
     }
 
     @Test fun refusesWrongPasswordsAndSupportsInterruptedOperationsWithTheSamePassword() {
         val card = MemoryCard()
         card.failAfter = 3
-        try { ClassicProtection.apply(card, password, true); fail() } catch (e: IllegalStateException) { assertEquals("PROTECTION_INTERRUPTED_RETRY_SAME_PASSWORD", e.message) }
+        try { ClassicProtection.apply(card, password, true); fail() } catch (e: ClassicProtection.WriteException) {
+            assertEquals("PROTECTION_INTERRUPTED_RETRY_SAME_PASSWORD", e.message)
+            assertEquals(4, e.sector)
+            assertEquals("WRITE_TRAILER", e.stage)
+            assertEquals("IOException", e.reason)
+        }
         val previousWrites = card.writes
         try { ClassicProtection.apply(card, "123456ABCDEF", false); fail() } catch (_: IllegalStateException) {}
         assertEquals(previousWrites, card.writes)
@@ -87,6 +231,27 @@ class ClassicProtectionTest {
         assertEquals(16, ClassicProtection.apply(card, password, true))
         assertEquals(16, ClassicProtection.apply(card, password, true))
         assertEquals(16, ClassicProtection.apply(card, password, false))
+    }
+
+    @Test fun protectsVcardOnKeyBWritableDataSectorsAndRestoresStandardOpenAccess() {
+        val card = MemoryCard()
+        for (sector in 1..15) hex("787788").copyInto(card.blocks[sector*4+3], 6)
+        val dataBefore = card.blocks.map { it.copyOf() }
+        assertEquals(16, ClassicProtection.apply(card, password, true))
+        for (sector in 1..15) assertArrayEquals(hex("0F078F"), card.blocks[sector*4+3].copyOfRange(6,9))
+        assertEquals(16, ClassicProtection.apply(card, password, false))
+        for (sector in 1..15) assertArrayEquals(hex("7F0788"), card.blocks[sector*4+3].copyOfRange(6,9))
+        for (block in dataBefore.indices) if (block % 4 != 3) assertArrayEquals(dataBefore[block], card.blocks[block])
+        assertEquals(16, ClassicProtection.apply(card, password, true))
+        val wrongKey = MemoryCard()
+        for (sector in 1..15) hex("787788").copyInto(wrongKey.blocks[sector*4+3], 6)
+        wrongKey.blocks[15*4+3][10] = 0x12
+        try { ClassicProtection.apply(wrongKey, password, true); fail() } catch (error: ClassicProtection.SectorException) {
+            assertEquals("WRONG_PASSWORD_OR_ISSUER_KEY", error.message)
+            assertEquals(15, error.sector)
+            assertEquals("787788", error.accessBits)
+        }
+        assertEquals(0, wrongKey.writes)
     }
 
     @Test fun rejectsOtherSizesAndPublicPasswordsWithoutWriting() {

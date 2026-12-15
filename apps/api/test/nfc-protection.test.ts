@@ -3,8 +3,8 @@ import { NfcProtectionSchema, SaveNfcProtectionPasswordSchema } from "@oneinfo/c
 import { encryptNfcKey, decryptNfcKey, resolveNfcKey } from "../src/domain/nfc-protection.js";
 
 it("validates private Classic keys and explicit acknowledgement", () => {
-  const input = { cardId: crypto.randomUUID(), operation: "PROTECT", keyHex: "49c26785a1fe", confirmed: true };
-  expect(NfcProtectionSchema.parse(input).keyHex).toBe("49C26785A1FE");
+  const input = { scope: "TAG", operation: "PROTECT", keyHex: "49c26785a1fe", confirmed: true };
+  expect(NfcProtectionSchema.parse(input)).toMatchObject({ keyHex: "49C26785A1FE" });
   for (const keyHex of ["FFFFFFFFFFFF", "000000000000", "A0A1A2A3A4A5", "D3F7D3F7D3F7", "1234", "not-a-password"]) {
     expect(NfcProtectionSchema.safeParse({ ...input, keyHex }).success).toBe(false);
   }
@@ -12,7 +12,7 @@ it("validates private Classic keys and explicit acknowledgement", () => {
 });
 
 it("accepts exactly one custom, legacy or saved password source", () => {
-  const base = { cardId: crypto.randomUUID(), operation: "PROTECT", confirmed: true };
+  const base = { scope: "TAG", operation: "PROTECT", confirmed: true };
   expect(NfcProtectionSchema.safeParse({ ...base, password: "My shared NFC password" }).success).toBe(true);
   expect(NfcProtectionSchema.safeParse({ ...base, useSavedPassword: true }).success).toBe(true);
   for (const extra of [{}, { password: "short" }, { password: "        " }, { password: "a".repeat(129) },

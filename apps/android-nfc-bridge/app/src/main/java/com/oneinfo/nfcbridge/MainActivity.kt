@@ -85,7 +85,10 @@ class MainActivity : Activity() {
     private var lastTagResult: JSONObject? = null
 
     enum class TaskMode { WRITE, READ, UTILITY_WRITE, PROTECTION, VERIFY_NFC, VERIFY_CAMERA }
-    data class Task(val sessionId: String, val mode: TaskMode, val expiresAt: Instant, val expectedUrl: String? = null, val recordType: String = "URL", val protectionOperation: String? = null, val keyHex: String? = null)
+    data class Task(val sessionId: String, val mode: TaskMode, val expiresAt: Instant, val expectedUrl: String? = null, val recordType: String = "URL", val protectionOperation: String? = null, val keyHex: String? = null, val verifyUid: String? = null) {
+        val readbackOnly get() = verifyUid != null
+        fun acceptsTag(uid: String) = !readbackOnly || verifyUid == uid
+    }
     class ApiException(val statusCode: Int, message: String) : Exception(message)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,6 +135,11 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle("Erase NFC tag?")
                 .setMessage("This removes all NDEF links and text from the tag you tap. The tag stays reusable and its UID stays unchanged. This is not a secure wipe of chip memory. Production records will not change.")
                 .setNegativeButton("Keep content", null).setPositiveButton("Erase tag") { _, _ -> startUtility("ERASE") }.show()
+        }
+        findViewById<Button>(R.id.formatTag).setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Format card for NDEF?")
+                .setMessage("This clears the link, vCard or text on the next tag. It cannot reset passwords. Use a spare tag and tap the same tag twice to verify.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Format card") { _, _ -> startUtility("FORMAT") }.show()
         }
         findViewById<Button>(R.id.cancelTask).setOnClickListener { cancelUtility() }
         findViewById<Button>(R.id.copyResult).setOnClickListener {
@@ -345,8 +353,13 @@ class MainActivity : Activity() {
                     if (path.contains("/tasks/") && path.endsWith("/result")) scannedCard = null
                     if (response.optString("qcStatus") == "PASSED") qcSessionId = null
                     setStatus(when {
+                        path.contains("/read-tasks/") && state == "COMPLETED" && body.optJSONObject("deviceMetadata")?.optString("operation") == "FORMAT" -> "Card formatted. Empty NDEF verified on the same tag."
                         path.contains("/read-tasks/") && state == "COMPLETED" && body.optJSONObject("deviceMetadata")?.optString("operation") == "ERASE" -> "Tag erased and verified empty. PC dashboard updated."
                         path.contains("/read-tasks/") && state == "COMPLETED" -> "NFC tool completed. Tag details are available here and on the PC."
+                        state == "FAILED" && body.optString("errorCode") == "FORMAT_WRITE_KEY_REQUIRED" -> "Format stopped before writing. A data sector requires its original write key."
+                        state == "FAILED" && body.optString("errorCode") == "FORMAT_READ_ONLY_SECTORS" -> "Format stopped before writing. Remove protection first."
+                        state == "FAILED" && body.optString("errorCode") == "FORMAT_ACCESS_UNKNOWN" -> "Write access could not be verified. No format attempted."
+                        state == "FAILED" && body.optString("errorCode") == "FORMAT_READBACK_MISMATCH" -> "Card is not empty. Check protection before retrying."
                         path.contains("/read-tasks/") && state == "FAILED" -> "NFC tool failed. Check tag details and try again."
                         response.optString("qcStatus") == "PASSED" && response.optString("inventoryStatus") == "RESERVED" -> "QC APPROVED. Card remains reserved for its order. PC dashboard updated."
                         response.optString("qcStatus") == "PASSED" -> "QC APPROVED. Card released to saleable inventory. PC dashboard updated."
@@ -392,7 +405,7 @@ class MainActivity : Activity() {
                     setStatus("Ready to write. Hold the NFC card against the phone.")
                     return@scheduleWithFixedDelay
                 }
-                val readResponse = request("GET", "/device/read-tasks/next?vcard=1")
+                val readResponse = request("GET", "/device/read-tasks/next?vcard=1&tagProtection=1&checkProtection=1&format=1")
                 if (generation != connectionGeneration) return@scheduleWithFixedDelay
                 if (!readResponse.isNull("sessionId")) {
                     acceptUtility(readResponse)
@@ -436,7 +449,7 @@ class MainActivity : Activity() {
         if (activeTask != null || pendingResult != null || startingVerification || cameraScanning) return setStatus("Finish the current operation first.")
         if (nfcAdapter?.isEnabled != true) return setStatus("Enable NFC in Connect → Open NFC settings.")
         val input = JSONObject().put("operation", operation)
-        if (operation == "ERASE") input.put("overwriteConfirmed", true)
+        if (operation == "ERASE" || operation == "FORMAT") input.put("overwriteConfirmed", true)
         if (operation == "WRITE") input.put("recordType", if (findViewById<RadioButton>(R.id.urlType).isChecked) "URL" else "TEXT")
             .put("value", findViewById<EditText>(R.id.tagValue).text.toString()).put("overwriteConfirmed", true)
         startingVerification = true
@@ -453,19 +466,24 @@ class MainActivity : Activity() {
 
     private fun acceptUtility(response: JSONObject) {
         val utility = response.optJSONObject("utility") ?: JSONObject().put("operation", "READ")
-        if (utility.optString("operation") in listOf("CLASSIC_PROTECT", "CLASSIC_UNPROTECT")) {
+        if (utility.optString("operation") in listOf("CLASSIC_PROTECT", "CLASSIC_UNPROTECT", "CLASSIC_CHECK")) {
+            if (utility.optString("scope") != "TAG") {
+                setStatus("Update the workstation before using tag protection.")
+                return
+            }
             activeTask = Task(response.getString("sessionId"), TaskMode.PROTECTION, Instant.parse(response.getString("expiresAt")),
-                utility.getString("expectedUrl"), protectionOperation = utility.getString("operation"), keyHex = utility.getString("keyHex"))
+                protectionOperation = utility.getString("operation"), keyHex = if (utility.getString("operation") == "CLASSIC_CHECK") null else utility.getString("keyHex"))
             main.post { showPanel(R.id.toolsPanel) }
-            setStatus("${if (utility.getString("operation") == "CLASSIC_PROTECT") "Enable" else "Remove"} password protection: hold the selected card against the phone until completion. Keep its password saved; if interrupted, retry with the SAME password.")
+            setStatus(if (utility.getString("operation") == "CLASSIC_CHECK") "Check protection • Tap a tag. No data will change." else "${if (utility.getString("operation") == "CLASSIC_PROTECT") "Enable" else "Remove"} password protection: hold only the tag you want to change against the phone until completion. Keep its password saved; if interrupted, retry with the SAME password.")
             return
         }
+        val format = utility.optString("operation") == "FORMAT"
         val erase = utility.optString("operation") == "ERASE"
-        val write = utility.optString("operation") in listOf("WRITE", "ERASE")
+        val write = format || erase || utility.optString("operation") == "WRITE"
         activeTask = Task(response.getString("sessionId"), if (write) TaskMode.UTILITY_WRITE else TaskMode.READ,
-            Instant.parse(response.getString("expiresAt")), if (write) utility.optString("value", "") else null, if (erase) "EMPTY" else utility.optString("recordType", "URL"))
+            Instant.parse(response.getString("expiresAt")), if (write) utility.optString("value", "") else null, if (format) "FORMAT" else if (erase) "EMPTY" else utility.optString("recordType", "URL"))
         main.post { showPanel(R.id.toolsPanel) }
-        setStatus(if (erase) "Ready to erase NDEF content. Lift the tag away, then tap ONLY the tag you want to empty." else if (write) "Ready to replace NDEF content with ${utility.getString("recordType")}: ${utility.getString("value").take(120)}. Keep this app open. Lift the tag away, then tap it again." else "Ready to read. Lift the tag away, then tap it to inspect it.")
+        setStatus(if (format) "Ready to format. Tap ONLY the card you want to clear, then lift it and tap again to verify." else if (erase) "Ready to erase NDEF content. Lift the tag away, then tap ONLY the tag you want to empty." else if (write) "Ready to replace NDEF content with ${utility.getString("recordType")}: ${utility.getString("value").take(120)}. Keep this app open. Lift the tag away, then tap it again." else "Ready to read. Lift the tag away, then tap it to inspect it.")
     }
 
     private fun cancelUtility() {
@@ -523,6 +541,10 @@ class MainActivity : Activity() {
             return setStatus("Request expired. Start a new operation on the workstation.")
         }
         if (pendingResult != null || !processingTag.compareAndSet(false, true)) return
+        if (task.readbackOnly && !task.acceptsTag(tagUid(tag))) {
+            processingTag.set(false)
+            return setStatus("Different tag. Tap the original card to verify. No changes made to this tag.")
+        }
         if (task.mode == TaskMode.VERIFY_CAMERA) {
             processingTag.set(false)
             return
@@ -538,22 +560,28 @@ class MainActivity : Activity() {
             val ndef = Ndef.get(tag)
             connection = ndef
             if (ndef != null) {
-                ndef.connect()
-                if (!ndef.isWritable) throw IllegalStateException("TAG_READ_ONLY_OR_LOCKED")
-                if (ndef.maxSize < message.toByteArray().size) throw IllegalStateException("WRITE_FAILED")
-                ndef.writeNdefMessage(message)
-                ndef.close()
+                if (!task.readbackOnly) {
+                    ndef.connect()
+                    if (!ndef.isWritable) throw IllegalStateException("TAG_READ_ONLY_OR_LOCKED")
+                    if (ndef.maxSize < message.toByteArray().size) throw IllegalStateException("WRITE_FAILED")
+                    ndef.writeNdefMessage(message)
+                    ndef.close()
+                }
                 ndef.connect()
                 val readback = ndef.ndefMessage?.records?.firstOrNull()?.toUri()?.toString()
                 ndef.close()
                 if (readback != expectedUrl) throw IllegalStateException("READBACK_MISMATCH")
                 submit(task, true, readback, null)
             } else {
+                check(!task.readbackOnly) { "READBACK_MISMATCH" }
+                val uid = tagUid(tag)
+                check(uid.isNotEmpty()) { "FORMAT_UID_REQUIRED" }
                 val formatable = NdefFormatable.get(tag) ?: throw IllegalStateException("NOT_NDEF_FORMATTED")
                 formatable.use {
                     it.connect()
                     it.format(message)
                 }
+                activeTask = task.copy(verifyUid = uid)
                 setStatus("Tag formatted. Lift the card and tap again to verify it.")
             }
         } catch (error: Exception) {
@@ -586,8 +614,10 @@ class MainActivity : Activity() {
             }
     }
 
+    private fun tagUid(tag: Tag) = tag.id.joinToString("") { "%02X".format(it) }
+
     private fun tagBase(tag: Tag) = JSONObject()
-        .put("uid", tag.id.joinToString("") { "%02X".format(it) })
+        .put("uid", tagUid(tag))
         .put("techList", JSONArray(tag.techList.toList())).put("ndefFormatted", false).put("records", JSONArray())
         .put("deviceMetadata", JSONObject().put("adapter", "android-adb").put("model", Build.MODEL))
 
@@ -606,6 +636,7 @@ class MainActivity : Activity() {
     }
 
     private fun finishUtility(task: Task, body: JSONObject) {
+        if (task.recordType == "FORMAT") body.getJSONObject("deviceMetadata").put("operation", "FORMAT")
         if (task.recordType == "EMPTY") body.getJSONObject("deviceMetadata").put("operation", "ERASE")
         pendingResult = Pair("/device/read-tasks/${task.sessionId}/result", body)
         main.post {
@@ -615,43 +646,74 @@ class MainActivity : Activity() {
                 val record = records.getJSONObject(index)
                 "Record ${index + 1}: " + if (record.optInt("tnf") == 0) "Empty NDEF record" else record.optString("uri", record.optString("payloadText", "Binary record; share JSON for raw data"))
             }
+            if (task.protectionOperation == "CLASSIC_CHECK") {
+                val count = body.getJSONObject("deviceMetadata").optInt("protectedSectors", -1)
+                val meta = body.getJSONObject("deviceMetadata")
+                val detail = if (count < 0) "Unknown • " + body.optString("errorCode") else
+                    "$count/16 sectors restricted • ${meta.optInt("readOnlySectors")} read-only • ${meta.optInt("keyRequiredSectors")} require a write key"
+                findViewById<TextView>(R.id.tagDetails).text = "UID: ${body.optString("uid")}\n$detail\nAndroid reports writable: ${body.optString("writable", "unknown")}\nPassword not tested."
+                updateActions()
+                return@post
+            }
             findViewById<TextView>(R.id.tagDetails).text = "UID: ${body.optString("uid")}\nType: ${body.optString("ndefType", "Not NDEF formatted")}\nWritable: ${body.optString("writable", "Unknown")}\nSize: ${body.optString("messageSize", "0")} / ${body.optString("maxSize", "unknown")} bytes\nTechnologies: ${body.optJSONArray("techList")}\n\n$content" + if (body.has("errorCode")) "\n\nError: ${body.optString("errorCode")}" else ""
             updateActions()
         }
-        setStatus(if (body.has("errorCode")) "NFC tool failed: ${body.optString("errorCode")}. Sending result…" else if (task.mode == TaskMode.PROTECTION) "Password protection ${if (task.protectionOperation == "CLASSIC_PROTECT") "enabled" else "removed"}; public read verified. Sending result to PC…" else "Tag ${if (task.recordType == "EMPTY") "erased and verified empty" else if (task.mode == TaskMode.UTILITY_WRITE) "written and read back" else "read"}. Sending details to the PC…")
+        setStatus(if (body.has("errorCode")) "NFC tool failed: ${body.optString("errorCode")}. Sending result…" else if (task.protectionOperation == "CLASSIC_CHECK") "Protection checked. No changes made." else if (task.mode == TaskMode.PROTECTION) "Password protection ${if (task.protectionOperation == "CLASSIC_PROTECT") "enabled" else "removed"}; public read verified. Sending result to PC…" else "Tag ${if (task.recordType == "EMPTY") "erased and verified empty" else if (task.mode == TaskMode.UTILITY_WRITE) "written and read back" else "read"}. Sending details to the PC…")
+    }
+
+    private fun classicCard(classic: MifareClassic) = object : ClassicProtection.Card {
+        override val size get() = classic.size
+        override fun authenticate(sector: Int, key: ByteArray, keyB: Boolean): Boolean {
+            val accepted = if (keyB) classic.authenticateSectorWithKeyB(sector, key) else classic.authenticateSectorWithKeyA(sector, key)
+            if (!accepted) { classic.close(); classic.connect() }
+            return accepted
+        }
+        override fun read(block: Int) = classic.readBlock(block)
+        override fun write(block: Int, bytes: ByteArray) = classic.writeBlock(block, bytes)
     }
 
     private fun protectTag(task: Task, tag: Tag) {
         executor.execute {
             try {
                 if (request("GET", "/device/read-tasks/${task.sessionId}").getString("state") != "READING") throw IllegalStateException("OPERATION_CANCELLED")
-                val before = inspectTag(tag)
-                val records = before.getJSONArray("records")
-                if (records.length() != 1 || records.getJSONObject(0).optString("uri") != task.expectedUrl) throw IllegalStateException("WRONG_CARD_LINK")
+                val ndef = Ndef.get(tag)
+                val ndefWritable = ndef?.isWritable
+                val message = if (task.protectionOperation != "CLASSIC_CHECK" && ndef?.maxSize == 716) {
+                    (ndef.cachedNdefMessage ?: ndef.use { it.connect(); it.ndefMessage })?.toByteArray()
+                } else null
                 val classic = MifareClassic.get(tag) ?: throw IllegalStateException("MIFARE_CLASSIC_NOT_SUPPORTED")
                 val protect = task.protectionOperation == "CLASSIC_PROTECT"
-                val verified = classic.use {
+                val after = tagBase(tag).put("ndefFormatted", Ndef::class.java.name in tag.techList)
+                if (ndefWritable != null) after.put("writable", ndefWritable)
+                val metadata = after.getJSONObject("deviceMetadata")
+                classic.use {
                     it.connect()
-                    ClassicProtection.apply(object : ClassicProtection.Card {
-                        override val size get() = classic.size
-                        override fun authenticate(sector: Int, key: ByteArray, keyB: Boolean): Boolean {
-                            val accepted = if (keyB) classic.authenticateSectorWithKeyB(sector, key) else classic.authenticateSectorWithKeyA(sector, key)
-                            if (!accepted) { classic.close(); classic.connect() }
-                            return accepted
-                        }
-                        override fun read(block: Int) = classic.readBlock(block)
-                        override fun write(block: Int, bytes: ByteArray) = classic.writeBlock(block, bytes)
-                    }, task.keyHex ?: throw IllegalStateException("MISSING_PROTECTION_PASSWORD"), protect)
+                    val card = classicCard(classic)
+                    if (task.protectionOperation == "CLASSIC_CHECK") {
+                        val report = ClassicProtection.inspectAccess(card)
+                        metadata.put("directory", ClassicProtection.directoryStatus(card))
+                            .put("capacity", Ndef.get(tag)?.maxSize ?: 0)
+                            .put("protectedSectors", report.restricted)
+                            .put("readOnlySectors", report.readOnly).put("keyRequiredSectors", report.keyRequired)
+                            .put("protectionOperation", "CHECK").put("sectorsVerified", 16)
+                    } else {
+                        val verified = ClassicProtection.apply(card, task.keyHex ?: error("MISSING_PROTECTION_PASSWORD"), protect, message)
+                        metadata.put("contentVerification", "RAW_SECTOR_BYTES")
+                            .put("protectionMethod", "MIFARE_CLASSIC_KEY_B_V1")
+                            .put("contentUnchanged", true).put("protectionOperation", if (protect) "PROTECT" else "UNPROTECT")
+                            .put("protectionVerified", true).put("sectorsVerified", verified)
+                    }
                 }
-                val after = inspectTag(tag)
-                val saved = after.getJSONArray("records")
-                if (saved.length() != 1 || saved.getJSONObject(0).optString("uri") != task.expectedUrl) throw IllegalStateException("PROTECTION_INTERRUPTED_RETRY_SAME_PASSWORD")
-                after.getJSONObject("deviceMetadata").put("protectionMethod", "MIFARE_CLASSIC_KEY_B_V1")
-                    .put("protectionOperation", if (protect) "PROTECT" else "UNPROTECT").put("protectionVerified", true).put("sectorsVerified", verified)
                 finishUtility(task, after)
             } catch (error: Exception) {
                 val code = error.message?.takeIf { it.matches(Regex("[A-Z_]+")) } ?: "PROTECTION_FAILED_CHECK_TAG_AND_RETRY_SAME_PASSWORD"
-                finishUtility(task, tagBase(tag).put("errorCode", code))
+                val failure = tagBase(tag).put("errorCode", code)
+                if (task.protectionOperation == "CLASSIC_CHECK") Ndef.get(tag)?.let { failure.put("writable", it.isWritable).put("ndefFormatted", true) }
+                if (error is ClassicProtection.SectorException) failure.getJSONObject("deviceMetadata")
+                    .put("sectorNumber", error.sector).put("accessBits", error.accessBits).put("gpb", error.gpb)
+                if (error is ClassicProtection.WriteException) failure.getJSONObject("deviceMetadata")
+                    .put("sectorNumber", error.sector).put("failureStage", error.stage).put("failureReason", error.reason)
+                finishUtility(task, failure)
             } finally { processingTag.set(false); main.post { updateActions() } }
         }
     }
@@ -670,21 +732,68 @@ class MainActivity : Activity() {
                 if (request("GET", "/device/read-tasks/${task.sessionId}").getString("state") != "READING") throw IllegalStateException("OPERATION_CANCELLED")
                 val value = task.expectedUrl ?: throw IllegalStateException("MISSING_CONTENT")
                 val record = when (task.recordType) {
-                    "EMPTY" -> NdefRecord(NdefRecord.TNF_EMPTY, byteArrayOf(), byteArrayOf(), byteArrayOf())
+                    "EMPTY", "FORMAT" -> NdefRecord(NdefRecord.TNF_EMPTY, byteArrayOf(), byteArrayOf(), byteArrayOf())
                     "TEXT" -> NdefRecord.createTextRecord("en", value)
                     "VCARD" -> NdefRecord.createMime("text/vcard", value.toByteArray(Charsets.UTF_8))
                     "URL" -> NdefRecord.createUri(value)
                     else -> throw IllegalStateException("UNSUPPORTED_RECORD_TYPE")
                 }
                 val message = NdefMessage(arrayOf(record))
+                if (task.recordType == "FORMAT") {
+                    val uid = tagUid(tag)
+                    check(uid.isNotEmpty()) { "FORMAT_UID_REQUIRED" }
+                    if (task.readbackOnly) {
+                        val body = inspectTag(tag)
+                        val records = body.getJSONArray("records")
+                        if (!body.getBoolean("ndefFormatted") || !(records.length() == 0 ||
+                            (records.length() == 1 && records.getJSONObject(0).getInt("tnf") == 0))) {
+                            body.put("errorCode", "FORMAT_READBACK_MISMATCH")
+                        }
+                        body.getJSONObject("deviceMetadata").put("formattedUid", uid)
+                        finishUtility(task, body)
+                        return@execute
+                    }
+                    val existing = Ndef.get(tag)
+                    if (existing != null) {
+                        val classic = MifareClassic.get(tag)
+                        if (classic != null && classic.size == 1024) {
+                            try {
+                                classic.use { it.connect(); ClassicProtection.requireFormatAccess(classicCard(it)) }
+                            } catch (error: Exception) {
+                                if (error.message in listOf("FORMAT_READ_ONLY_SECTORS", "FORMAT_WRITE_KEY_REQUIRED")) throw error
+                                error("FORMAT_ACCESS_UNKNOWN")
+                            }
+                        }
+                        existing.use {
+                            it.connect()
+                            check(it.isWritable) { "TAG_READ_ONLY_OR_LOCKED" }
+                            try { it.writeNdefMessage(message) }
+                            catch (_: java.io.IOException) {
+                                // The chip may have accepted the write before the response was lost.
+                                activeTask = task.copy(verifyUid = uid)
+                                setStatus("Write not confirmed. Lift and tap the same tag for a read-only check.")
+                                return@execute
+                            }
+                        }
+                    } else {
+                        val blank = NdefFormatable.get(tag) ?: error("NOT_NDEF_FORMATTABLE")
+                        blank.use { it.connect(); it.format(message) }
+                    }
+                    activeTask = task.copy(verifyUid = uid)
+                    setStatus("Lift the card and tap it again to verify empty NDEF. Do not tap another card.")
+                    return@execute
+                }
                 val ndef = Ndef.get(tag)
-                if (ndef == null) {
+                if (!task.readbackOnly && ndef == null) {
+                    val uid = tagUid(tag)
+                    check(uid.isNotEmpty()) { "FORMAT_UID_REQUIRED" }
                     val formatable = NdefFormatable.get(tag) ?: throw IllegalStateException("NOT_NDEF_FORMATTABLE")
                     formatable.use { it.connect(); it.format(message) }
+                    activeTask = task.copy(verifyUid = uid)
                     setStatus("Tag formatted. Lift it away and tap again to confirm readback.")
                     return@execute
                 }
-                ndef.use {
+                if (!task.readbackOnly) checkNotNull(ndef).use {
                     it.connect()
                     if (!it.isWritable) throw IllegalStateException("TAG_READ_ONLY_OR_LOCKED")
                     if (it.maxSize < message.toByteArray().size) throw IllegalStateException("TAG_CAPACITY_TOO_SMALL")
@@ -840,13 +949,14 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.readTag).isEnabled = idle
         findViewById<Button>(R.id.writeTag).isEnabled = idle
         findViewById<Button>(R.id.eraseTag).isEnabled = idle
+        findViewById<Button>(R.id.formatTag).isEnabled = idle
         findViewById<Button>(R.id.pairButton).isEnabled = activeTask == null && pendingResult == null && !startingVerification
         findViewById<Button>(R.id.scanPairingQr).isEnabled = activeTask == null && pendingResult == null && !startingVerification && !cameraScanning
         findViewById<Button>(R.id.cancelTask).visibility = if (activeTask?.mode in listOf(TaskMode.READ, TaskMode.UTILITY_WRITE, TaskMode.PROTECTION)) View.VISIBLE else View.GONE
         findViewById<Button>(R.id.cancelTask).isEnabled = !processingTag.get() && pendingResult == null && !startingVerification
         findViewById<Button>(R.id.copyResult).isEnabled = lastTagResult != null
         findViewById<Button>(R.id.shareResult).isEnabled = lastTagResult != null
-        listOf(R.id.verifyQr, R.id.verifyQc, R.id.loadNfc, R.id.approveQc, R.id.readTag, R.id.writeTag, R.id.eraseTag, R.id.pairButton, R.id.copyResult, R.id.shareResult).forEach {
+        listOf(R.id.verifyQr, R.id.verifyQc, R.id.loadNfc, R.id.approveQc, R.id.readTag, R.id.writeTag, R.id.eraseTag, R.id.formatTag, R.id.pairButton, R.id.copyResult, R.id.shareResult).forEach {
             val button = findViewById<Button>(it)
             button.alpha = if (button.isEnabled) 1f else 0.4f
         }
